@@ -119,6 +119,9 @@
         </div>
 
         <div class="calib-toolbar">
+          <button type="button" class="btn btn-primary btn-sm" id="sizeKeyboard">Auto-size Keyboard</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="applySize" hidden>Apply Size</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cancelSize" hidden>Cancel Preview</button>
           <button type="button" class="btn btn-primary btn-sm" id="autoFitHandsBtn">
             Auto-Fit Hands (ASDF JKL;)
           </button>
@@ -139,6 +142,7 @@
           </button>
         </div>
 
+        <p class="panel-hint" id="sizeHint" role="status">Align Q and P roughly, lift your hands, then use Auto-size Keyboard to refine the grid.</p>
         <div class="recognition-controls">
           <label for="analysisWait">Finger feedback wait (ms)</label>
           <input id="analysisWait" type="number" min="150" max="2000" step="50" value="300" aria-describedby="analysisWaitHint" />

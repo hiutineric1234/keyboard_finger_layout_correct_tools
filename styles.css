@@ -1564,3 +1564,5 @@ body.embed-mode .app-shell {
   background: #000000;
   display: block;
 }
+
+.calib-toolbar button[hidden] { display: none; }

@@ -37,6 +37,10 @@ The original V2 files are retained at their old location. Future changes to the 
 
 Previous results belong in browser storage or an imported backup, never as sample scores embedded in HTML or JavaScript. Export the old page's JSON and import it on the new V2 page to populate history, rankings, notes, and character statistics. Do not commit personal backup files. If the old `file://` page cannot be opened by browser automation, open it manually and export there; serving a copy at a new HTTP address will not recover that old browser storage.
 
+### Auto-size Keyboard
+
+Start the camera and use **2-Click Fit** on Q and P if the grid is far off. Lift both hands clear of the keys and click **Auto-size Keyboard**. Check the white dots on all three letter rows, then choose **Apply Size** or **Cancel Preview**. The preview uses keycap gaps in a single local camera frame to refine spacing, position and tilt. It needs a roughly aligned starting grid. For strong perspective, start with **Click 4 Corners**. If reflections or low contrast obscure the gaps, keep the manual grid.
+
 ### Recognition and the one-second cache
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.

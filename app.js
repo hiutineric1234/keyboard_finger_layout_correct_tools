@@ -1,3 +1,4 @@
+import { fitKeyboard } from './keyboard-fit.js';
 import {
   ANCHOR_DRILLS,
   CALIBRATION_ANCHORS,
@@ -358,7 +359,49 @@ function saveSettings() {
   }
 }
 
+let sizePreview = null;
+function clearSizePreview(message = '') {
+  sizePreview = null;
+  document.getElementById('applySize').hidden = true;
+  document.getElementById('cancelSize').hidden = true;
+  document.getElementById('sizeHint').textContent = message;
+}
+
+function initKeyboardSizing() {
+  const hint = document.getElementById('sizeHint');
+  document.getElementById('sizeKeyboard').onclick = (event) => {
+    event.currentTarget.blur();
+    clearSizePreview();
+    if (!tracker.isRunning || tracker.video.readyState < 2 || !tracker.workCanvas.width) {
+      hint.textContent = 'Start the camera and wait for a clear frame first.';
+      return;
+    }
+    cancelCalibrationWizard();
+    const {width, height} = tracker.workCanvas;
+    const image = tracker.workCtx.getImageData(0, 0, width, height);
+    const corners = fitKeyboard(image, state.corners);
+    const H = corners && computeHomography(ANCHOR_DST, corners);
+    if (!H) {
+      hint.textContent = 'Key gaps unclear. Lift both hands, align Q and P with 2-Click Fit, then retry. Grid unchanged.';
+      return;
+    }
+    sizePreview = { corners, H };
+    document.getElementById('applySize').hidden = false;
+    document.getElementById('cancelSize').hidden = false;
+    hint.textContent = 'Check the white dots against the key centers. Apply Size saves the new grid.';
+  };
+  document.getElementById('cancelSize').onclick = () => clearSizePreview('Original grid kept.');
+  document.getElementById('applySize').onclick = () => {
+    if (!sizePreview || !tracker.isRunning) return;
+    state.corners = sizePreview.corners;
+    recomputeHomographies();
+    saveCorners();
+    hint.textContent = 'Keyboard size saved.';
+  };
+}
+
 function recomputeHomographies() {
+  if (sizePreview) clearSizePreview();
   tracker.resetTracking();
   const imgToKey = computeHomography(state.corners, ANCHOR_DST);
   const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
@@ -368,6 +411,7 @@ function recomputeHomographies() {
 
 // View changes invalidate both cached positions and the confirmed key grid.
 function applyTrackerOrientation(options) {
+  if (sizePreview) clearSizePreview();
   const revision = tracker.revision;
   tracker.setOrientation(options);
   if (tracker.revision !== revision) {
@@ -410,6 +454,7 @@ async function populateCameraList(preferredId) {
 }
 
 async function handleToggleCamera() {
+  if (sizePreview) clearSizePreview();
   els.toggleCameraBtn.blur();
   if (tracker.isRunning) {
     stopVideoCacheRecording();
@@ -525,6 +570,7 @@ function isPointInPolygon(pt, poly) {
 }
 
 function startCalibrationWizard(mode) {
+  if (sizePreview) clearSizePreview();
   state.calibMode = mode;
   state.calibStep = 0;
   state.twoClickQ = null;
@@ -1042,6 +1088,23 @@ function drawScene(frame) {
 
   drawHitRings(w, h);
   drawCalibrationPins(w, h);
+  if (sizePreview) {
+    ctx.save();
+    ctx.fillStyle = 'white';
+    ctx.strokeStyle = 'black';
+    ctx.lineWidth = 1.5;
+    for (const [y, offset] of [0, .25, .75].entries()) {
+      for (let i=0; i<10; i++) {
+        const pt = applyHomography(sizePreview.H, {x:i+offset, y});
+        if (!pt) continue;
+        ctx.beginPath();
+        ctx.arc(pt.x*w, pt.y*h, 3, 0, Math.PI*2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 
   // Draw crisp REC timer badge when recording with overlay so Astra 6.3 can sync frames to JSON relTime
   if (videoCache.active && els.videoCacheOverlay?.checked) {
@@ -2486,6 +2549,7 @@ function syncViewControls() {
 
 // Boot
 function init() {
+  initKeyboardSizing();
   checkButton.addEventListener('click', () => {
     checkButton.blur();
     toggleCheck();
