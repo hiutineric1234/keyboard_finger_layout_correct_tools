@@ -65,6 +65,12 @@ Click **`Auto-Fit Hands (ASDF JKL;)`**, rest your fingers on the home row (`F` &
 
 ---
 
+## Check finger accuracy
+
+Start the camera and check the grid with both hands visible. Click **Check finger accuracy** and follow the finger named for each tap, even when it differs from the usual assignment. Return to home row between taps. The two passes repeat six combinations on P, Y and C. Press Escape to stop. Restart if you used a different finger by accident.
+
+Run `node check-session.mjs` to summarize practice coverage and the latest check in the local log. The check assumes you followed the prompts. It compares 0–300 ms in 20 ms steps on the first six taps and suggests a delay only if it improves the repeat too. Confirm any suggestion with another run. Guided taps stay out of practice scores.
+
 ## Verification
 
 Run the regression suite (no dependencies):

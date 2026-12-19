@@ -157,3 +157,15 @@ test('setup diagnostics flag the screenshot scenario, calibration, clipped hands
   assert.match(cameraGuidance({ ...base, hands, ageMs: 900 }).text, /frozen/);
   assert.match(cameraGuidance({ ...base, hands: [{ landmarks: landmarks(0.99) }] }).text, /edge/);
 });
+
+test('a single centered observation during a dropout cannot identify a finger', () => {
+  const frames = [frame(0, correct), frame(65, { 'L-Middle': [2.25, 1] })];
+  assert.equal(evaluateFingerMatch('KeyF', frames, {targetTs: 0}).status, 'unknown');
+});
+
+test('a midpoint frame is only available to the later key', () => {
+  const tracker = fakeTracker();
+  tracker.buffer = [0, 33, 66].map(ts => frame(ts, correct));
+  assert.equal(tracker.predictFingerInWindow('KeyF', 0, 33).status, 'unknown');
+  assert.equal(tracker.predictFingerInWindow('KeyF', 33, 99).status, 'correct');
+});

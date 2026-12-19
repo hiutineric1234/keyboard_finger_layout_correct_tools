@@ -386,7 +386,7 @@ export class HandTracker {
    */
   predictFingerInWindow(code, startTs, endTs, targetTs = (startTs + endTs) / 2) {
     const windowFrames = this.buffer.filter(
-      (f) => f.ts >= startTs && f.ts <= endTs && Array.isArray(f.hands) && f.hands.length > 0
+      (f) => f.ts >= startTs && f.ts < endTs && Array.isArray(f.hands) && f.hands.length > 0
     );
 
     if (windowFrames.length > 0) {
@@ -403,7 +403,7 @@ export class HandTracker {
    */
   inspectPressWindow(code, pressTs, startTs, endTs) {
     const key = KEYS[code];
-    const inWindow = this.buffer.filter((f) => f.ts >= startTs && f.ts <= endTs);
+    const inWindow = this.buffer.filter((f) => f.ts >= startTs && f.ts < endTs);
     const validInWindow = inWindow.filter((f) => Array.isArray(f.hands) && f.hands.length > 0);
 
     const distToKey = (pt) => {

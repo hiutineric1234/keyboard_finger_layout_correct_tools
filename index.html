@@ -183,6 +183,12 @@
           <button type="button" class="btn btn-ghost btn-sm" id="restartBtn">Restart</button>
         </div>
 
+        <div class="camera-guidance">
+          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
+          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
+          <div id="checkResults"></div>
+          <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
+        </div>
         <!-- Live Last-Keystroke Prediction Banner -->
         <div class="feedback-banner" id="feedbackBanner" data-status="idle">
           <div class="feedback-key" id="feedbackKey">—</div>
