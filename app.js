@@ -1,3 +1,4 @@
+import { fitKeyboard } from './keyboard-fit.js';
 import {
   ANCHOR_DRILLS,
   CALIBRATION_ANCHORS,
@@ -136,6 +137,7 @@ const els = {
   articleMeta: document.getElementById('articleMeta'),
   imePanel: document.getElementById('imePanel'),
   imeInput: document.getElementById('imeInput'),
+  cangjieFrame: document.getElementById('cangjieFrame'),
   imeStatusBadge: document.getElementById('imeStatusBadge'),
   clearImeBtn: document.getElementById('clearImeBtn'),
   imeSessionSummary: document.getElementById('imeSessionSummary'),
@@ -357,7 +359,49 @@ function saveSettings() {
   }
 }
 
+let sizePreview = null;
+function clearSizePreview(message = '') {
+  sizePreview = null;
+  document.getElementById('applySize').hidden = true;
+  document.getElementById('cancelSize').hidden = true;
+  document.getElementById('sizeHint').textContent = message;
+}
+
+function initKeyboardSizing() {
+  const hint = document.getElementById('sizeHint');
+  document.getElementById('sizeKeyboard').onclick = (event) => {
+    event.currentTarget.blur();
+    clearSizePreview();
+    if (!tracker.isRunning || tracker.video.readyState < 2 || !tracker.workCanvas.width) {
+      hint.textContent = 'Start the camera and wait for a clear frame first.';
+      return;
+    }
+    cancelCalibrationWizard();
+    const {width, height} = tracker.workCanvas;
+    const image = tracker.workCtx.getImageData(0, 0, width, height);
+    const corners = fitKeyboard(image, state.corners);
+    const H = corners && computeHomography(ANCHOR_DST, corners);
+    if (!H) {
+      hint.textContent = 'Key gaps unclear. Lift both hands, align Q and P with 2-Click Fit, then retry. Grid unchanged.';
+      return;
+    }
+    sizePreview = { corners, H };
+    document.getElementById('applySize').hidden = false;
+    document.getElementById('cancelSize').hidden = false;
+    hint.textContent = 'Check the white dots against the key centers. Apply Size saves the new grid.';
+  };
+  document.getElementById('cancelSize').onclick = () => clearSizePreview('Original grid kept.');
+  document.getElementById('applySize').onclick = () => {
+    if (!sizePreview || !tracker.isRunning) return;
+    state.corners = sizePreview.corners;
+    recomputeHomographies();
+    saveCorners();
+    hint.textContent = 'Keyboard size saved.';
+  };
+}
+
 function recomputeHomographies() {
+  if (sizePreview) clearSizePreview();
   tracker.resetTracking();
   const imgToKey = computeHomography(state.corners, ANCHOR_DST);
   const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
@@ -367,6 +411,7 @@ function recomputeHomographies() {
 
 // View changes invalidate both cached positions and the confirmed key grid.
 function applyTrackerOrientation(options) {
+  if (sizePreview) clearSizePreview();
   const revision = tracker.revision;
   tracker.setOrientation(options);
   if (tracker.revision !== revision) {
@@ -409,6 +454,7 @@ async function populateCameraList(preferredId) {
 }
 
 async function handleToggleCamera() {
+  if (sizePreview) clearSizePreview();
   els.toggleCameraBtn.blur();
   if (tracker.isRunning) {
     stopVideoCacheRecording();
@@ -524,6 +570,7 @@ function isPointInPolygon(pt, poly) {
 }
 
 function startCalibrationWizard(mode) {
+  if (sizePreview) clearSizePreview();
   state.calibMode = mode;
   state.calibStep = 0;
   state.twoClickQ = null;
@@ -1041,6 +1088,23 @@ function drawScene(frame) {
 
   drawHitRings(w, h);
   drawCalibrationPins(w, h);
+  if (sizePreview) {
+    ctx.save();
+    ctx.fillStyle = 'white';
+    ctx.strokeStyle = 'black';
+    ctx.lineWidth = 1.5;
+    for (const [y, offset] of [0, .25, .75].entries()) {
+      for (let i=0; i<10; i++) {
+        const pt = applyHomography(sizePreview.H, {x:i+offset, y});
+        if (!pt) continue;
+        ctx.beginPath();
+        ctx.arc(pt.x*w, pt.y*h, 3, 0, Math.PI*2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 
   // Draw crisp REC timer badge when recording with overlay so Astra 6.3 can sync frames to JSON relTime
   if (videoCache.active && els.videoCacheOverlay?.checked) {
@@ -1763,6 +1827,12 @@ function setMode(modeId, customPrompt = null) {
   state.cameraMatches = 0;
   state.fingerEvaluated = 0;
   state.fingerCorrect = 0;
+  state.imeComposing = false;
+  if (els.imeStatusBadge) {
+    els.imeStatusBadge.dataset.composing = 'false';
+    els.imeStatusBadge.textContent = 'IME Ready';
+  }
+  document.getElementById('metricSpeedLabel').textContent = modeId === 'ime' ? 'Keys / min' : 'WPM';
 
   if (modeId === 'sandbox' || modeId === 'ime') {
     state.targetText = '';
@@ -1787,7 +1857,10 @@ function setMode(modeId, customPrompt = null) {
   if (modeId === 'articles') renderArticleMeta();
   if (modeId === 'ime') {
     updateImeSummary();
-    if (els.imeInput?.focus) els.imeInput.focus();
+    // Load on first use. Do not steal focus from the V2 preparation field.
+    if (els.cangjieFrame?.getAttribute && !els.cangjieFrame.getAttribute('src')) {
+      els.cangjieFrame.src = './training-v2/index.html?embedded=1';
+    }
   }
 
   updateAnchorStatusBadge();
@@ -1842,14 +1915,14 @@ function escapeHtml(str) {
 function updateMetrics() {
   if (state.startTime && state.correctKeys > 0) {
     const minutes = Math.max((performance.now() - state.startTime) / 60000, 1 / 60);
-    const wpm = Math.round(state.correctKeys / 5 / minutes);
+    const wpm = Math.round(state.correctKeys / (state.mode === 'ime' ? 1 : 5) / minutes);
     els.metricWpm.textContent = String(wpm);
   } else {
     els.metricWpm.textContent = '0';
   }
 
   els.metricKeyAcc.textContent =
-    state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
+    state.mode !== 'ime' && state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
 
   document.getElementById('coverage').textContent = state.cameraAttempts
     ? 'Camera identified a finger on ' + state.cameraMatches + ' of ' + state.cameraAttempts +
@@ -2052,7 +2125,38 @@ function pressTime(ev) {
 }
 
 // Keystroke handler
+function isChinesePracticeTarget(target) {
+  if (target === els.imeInput) return true;
+  if (target?.id !== 'entry' || !target.ownerDocument || target.disabled) return false;
+  try { return target.ownerDocument === els.cangjieFrame?.contentDocument; }
+  catch { return false; }
+}
+
+// Same-origin embedding lets physical presses share the camera's clock while
+// V2 retains sole ownership of native IME selection and Chinese correctness.
+function attachCangjieFrame() {
+  let frameDoc;
+  try { frameDoc = els.cangjieFrame?.contentDocument; } catch { return; }
+  if (!frameDoc || frameDoc.fingerSenseAttached) return;
+  frameDoc.fingerSenseAttached = true;
+  const relay = handler => ev => {
+    if (state.mode !== 'ime' || !isChinesePracticeTarget(ev.target)) return;
+    handler({
+      code: ev.code, key: ev.key, keyCode: ev.keyCode, isComposing: ev.isComposing,
+      ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey, repeat: ev.repeat,
+      target: ev.target, timeStamp: performance.now(), preventDefault() {},
+    });
+  };
+  frameDoc.addEventListener('keydown', relay(handleKeyDown));
+  frameDoc.addEventListener('keyup', relay(handleKeyUp));
+}
+
 function handleKeyDown(ev) {
+  const isImeCapture = state.mode === 'ime' && isChinesePracticeTarget(ev.target);
+  // Native composition must not score Latin drills. In the dedicated IME
+  // textarea, observe physical codes without consuming OS candidate controls.
+  if (!isImeCapture && (ev.isComposing || state.imeComposing || ev.keyCode === 229 || ev.key === 'Process')) return;
+  if (state.mode === 'ime' && !isImeCapture) return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     state.activeShifts.add(ev.code);
     return;
@@ -2084,7 +2188,6 @@ function handleKeyDown(ev) {
   if (els.pasteArticleModal && !els.pasteArticleModal.hidden) return;
   if (els.videoClipModal && !els.videoClipModal.hidden) return;
 
-  const isImeCapture = state.mode === 'ime' && ev.target === els.imeInput;
   const tag = ev.target?.tagName;
   const inputType = ev.target?.type;
   if (
@@ -2446,6 +2549,7 @@ function syncViewControls() {
 
 // Boot
 function init() {
+  initKeyboardSizing();
   checkButton.addEventListener('click', () => {
     checkButton.blur();
     toggleCheck();
@@ -2998,6 +3102,11 @@ function init() {
     });
   }
 
+  if (els.cangjieFrame) {
+    els.cangjieFrame.addEventListener('load', attachCangjieFrame);
+    attachCangjieFrame();
+  }
+
   // Chinese / IME composition badge & clear
   if (els.imeInput) {
     els.imeInput.addEventListener('compositionstart', () => {
@@ -3019,8 +3128,7 @@ function init() {
     els.clearImeBtn.addEventListener('click', () => {
       els.imeInput.value = '';
       if (state.mode === 'ime') {
-        state.results = [];
-        renderPrompt();
+        setMode('ime');
       }
       els.imeInput.focus();
     });
