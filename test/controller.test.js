@@ -46,7 +46,7 @@ function controller(mode = 'sandbox', prompt = null) {
     setTimeout: (fn, wait) => timers.push({ fn, wait }),
   });
   vm.runInContext(source, context);
-  const app = vm.runInContext('({ state, tracker, setMode, handleKeyDown, resolvePendingEvals, recomputeHomographies })', context);
+  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, handleKeyDown, resolvePendingEvals, recomputeHomographies })', context);
   app.setMode(mode, prompt);
   app.state.calibrated = true;
   app.tracker.stream = { active: true };
@@ -117,4 +117,41 @@ test('prompt completion waits for the final cached evaluation', () => {
   app.at(1300);
   app.resolvePendingEvals(1300);
   assert.equal(app.state.fingerCorrect, 1);
+});
+
+test('guided check distinguishes a requested substitution from an ordinary typing mistake', () => {
+  const app = controller();
+  app.tracker.lastHands = [{}, {}];
+  app.toggleCheck();
+  app.press('KeyF');
+  assert.equal(app.timers.length, 0);
+  for (const [code, finger] of [['KeyP', 'R-Pinky'], ['KeyY', 'L-Index']]) {
+    const { kx, ky } = keyboard.KEYS[code];
+    app.tracker.buffer = [1100, 1133].map(ts => ({ ts, hands: [{ tips: { [finger]: { kx, ky } } }] }));
+    app.press(code);
+    app.timers.shift().fn();
+  }
+  assert.match(app.checkResults.textContent, /2 matched/);
+  assert.equal(app.state.totalTyped, 0);
+  assert.equal(app.state.habitStats.size, 0);
+});
+
+test('a later pinky near P cannot shift Auto-Sync away from the original ring finger press', () => {
+  const app = controller();
+  app.state.settings.cameraDelayMs = 80;
+  app.state.settings.analysisWaitMs = 1000;
+  app.press('KeyP');
+  app.at(1142);
+  app.press('KeyA');
+  app.tracker.buffer = [1060, 1093, 1411].map(ts => ({
+    ts, hands: [{ tips: ts === 1411
+      ? { 'R-Pinky': { kx: 9.04, ky: 0 } }
+      : { 'R-Ring': { kx: 8.69, ky: 0 }, 'R-Pinky': { kx: 10.16, ky: 0 } } }]
+  }));
+  app.at(2000);
+  app.resolvePendingEvals(2000);
+  assert.equal(app.state.arrivalDeltas.length, 0);
+  assert.equal(app.state.cameraMatches, 1);
+  assert.equal(app.state.cameraAttempts, 1);
+  assert.equal(app.state.results[0].cls, 'warn');
 });

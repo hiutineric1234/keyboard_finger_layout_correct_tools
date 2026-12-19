@@ -165,6 +165,8 @@ const state = {
 
   totalTyped: 0,
   correctKeys: 0,
+  cameraAttempts: 0,
+  cameraMatches: 0,
   fingerEvaluated: 0,
   fingerCorrect: 0,
 
@@ -355,6 +357,9 @@ async function handleToggleCamera() {
     setStatus('Requesting camera…', 'loading');
     const selectedId = els.cameraSelect.value || undefined;
     const devices = await tracker.startCamera(selectedId);
+    state.arrivalDeltas = [];
+    els.autoSyncDelayBtn.disabled = true;
+    els.autoSyncDelayBtn.textContent = 'Auto-Sync';
     state.settings.deviceId = tracker.activeDeviceId || selectedId || '';
     saveSettings();
 
@@ -737,6 +742,10 @@ function emitTelemetry(kind, payload, lineText, lineClass = 'unknown') {
 }
 
 function commitEvaluation(job, camPred) {
+  if (job.usedCamera) {
+    state.cameraAttempts++;
+    if (camPred.predictedFinger) state.cameraMatches++;
+  }
   const fused = fusePredictions(camPred, job.timingPred, job.keyInfo);
   if (job.anchorLiftedMsg) {
     fused.status = 'wrong';
@@ -815,7 +824,11 @@ function commitEvaluation(job, camPred) {
 
   const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
   if (
-    diag?.bestArrival &&
+    state.calibrated && job.trackingRevision === tracker.revision &&
+    job.code !== 'Space' && job.keyInfo.ky !== 1 &&
+    diag?.bestArrival && camPred.predictedFinger === diag.bestArrival.fingerId &&
+    diag.bestArrival.deltaMs + job.t0 >= job.startTs &&
+    diag.bestArrival.deltaMs + job.t0 < job.endTs &&
     diag.bestArrival.deltaMs >= 0 &&
     diag.bestArrival.deltaMs <= 500 &&
     diag.bestArrival.dist <= 0.65
@@ -1289,6 +1302,8 @@ function setMode(modeId, customPrompt = null) {
   state.startTime = null;
   state.totalTyped = 0;
   state.correctKeys = 0;
+  state.cameraAttempts = 0;
+  state.cameraMatches = 0;
   state.fingerEvaluated = 0;
   state.fingerCorrect = 0;
 
@@ -1360,6 +1375,10 @@ function updateMetrics() {
   els.metricKeyAcc.textContent =
     state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
 
+  document.getElementById('coverage').textContent = state.cameraAttempts
+    ? 'Camera identified a finger on ' + state.cameraMatches + ' of ' + state.cameraAttempts +
+      ' evaluated presses. Finger Acc measures technique against the drill rules.'
+    : 'Camera coverage will appear here during practice.';
   els.metricFingerAcc.textContent =
     state.fingerEvaluated > 0
       ? `${Math.round((state.fingerCorrect / state.fingerEvaluated) * 100)}%`
@@ -1480,6 +1499,82 @@ function checkShiftHand(keyInfo) {
   return null;
 }
 
+const trials = [
+  ['KeyP', 'R-Pinky'], ['KeyY', 'L-Index'], ['KeyC', 'L-Middle'],
+  ['KeyP', 'R-Ring'], ['KeyY', 'R-Index'], ['KeyC', 'L-Index'],
+];
+const checkButton = document.getElementById('checkFingers');
+const checkPrompt = document.getElementById('checkPrompt');
+const checkResults = document.getElementById('checkResults');
+let check = null;
+
+function showTrial() {
+  const [code, finger] = trials[check.index % trials.length];
+  checkPrompt.textContent = ' Tap ' + KEYS[code].label + ' with your ' + FINGERS[finger].label +
+    ' (' + (check.index + 1) + '/12). Return to home row after each tap.';
+}
+
+function toggleCheck() {
+  if (check) {
+    check = null;
+    checkButton.textContent = 'Check finger accuracy';
+    checkPrompt.textContent = ' Check stopped.';
+    return;
+  }
+  if (!tracker.isRunning || !state.calibrated || tracker.lastHands.length !== 2 || state.calibMode) {
+    checkPrompt.textContent = ' Start camera, align the grid and show both hands, then try again.';
+    return;
+  }
+  check = { index: 0, matches: 0, unknown: 0, revision: tracker.revision };
+  checkButton.textContent = 'Stop check';
+  checkResults.textContent = '';
+  showTrial();
+}
+
+function trialPress(ev) {
+  const run = check;
+  const [code, requested] = trials[run.index % trials.length];
+  if (run.waiting || ev.code !== code) return;
+  run.waiting = true;
+  const ts = pressTime(ev);
+  const delay = state.settings.cameraDelayMs;
+  const target = ts + delay;
+  checkPrompt.textContent = ' Checking… return to home row.';
+  setTimeout(() => {
+    if (check !== run) return;
+    if (!tracker.isRunning || tracker.revision !== run.revision || !state.calibrated) {
+      toggleCheck();
+      checkPrompt.textContent = ' Camera or grid changed. Restart the check.';
+      return;
+    }
+    const pred = tracker.predictFingerInWindow(code, target - CAM_WINDOW_MS, target + CAM_WINDOW_MS, target);
+    const seen = pred.predictedFinger;
+    if (!seen) run.unknown++;
+    else if (seen === requested) run.matches++;
+    run.index++;
+    const line = KEYS[code].label + ' requested ' + requested + ' → ' + (seen || 'unverified');
+    const offsets = Array.from({ length: 16 }, (_, i) => {
+      const t = ts + i * 20;
+      return tracker.predictFingerInWindow(code, t - 70, t + 70, t).predictedFinger || null;
+    });
+    emitTelemetry('trial', { code, requested, seen: seen || null, delay, offsets, trial: run.index,
+      reason: pred.reason, diag: tracker.inspectPressWindow(code, ts, target - 70, target + 70) }, line);
+    checkResults.textContent = line + ' · ' + run.matches + ' matched · ' +
+      (run.index - run.matches - run.unknown) + ' mismatched · ' + run.unknown + ' unverified';
+    run.waiting = false;
+    if (run.index < 12) showTrial();
+    else {
+      toggleCheck();
+      checkPrompt.textContent = ' Finished. Results assume you used each requested finger.';
+    }
+  }, Math.max(700, delay + 100));
+}
+
+function pressTime(ev) {
+  const now = performance.now();
+  return ev.timeStamp > 0 && ev.timeStamp <= now && now - ev.timeStamp < 1000 ? ev.timeStamp : now;
+}
+
 // Keystroke handler
 function handleKeyDown(ev) {
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
@@ -1514,6 +1609,12 @@ function handleKeyDown(ev) {
 
   if (ev.code === 'Space' || ev.code === 'Slash') {
     ev.preventDefault();
+  }
+
+  if (check) {
+    if (ev.key === 'Escape') toggleCheck();
+    else trialPress(ev);
+    return;
   }
 
   // Guided Auto-Fit Hands (Home Row ASDF JKL; + Space)
@@ -1598,7 +1699,7 @@ function handleKeyDown(ev) {
     state.startTime = performance.now();
   }
 
-  const now = performance.now();
+  const now = pressTime(ev);
   const targetTs = now + state.settings.cameraDelayMs;
   const previousTargetTs = state.lastKeyCameraTs;
   // A camera frame belongs to the nearest key event, including mistyped keys.
@@ -1639,6 +1740,7 @@ function handleKeyDown(ev) {
       startTs: Math.max(targetTs - CAM_WINDOW_MS, previousTargetTs === null ? -Infinity : (previousTargetTs + targetTs) / 2),
       endTs: targetTs + CAM_WINDOW_MS,
       deadline: now + Math.max(state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS),
+      usedCamera: tracker.isRunning,
       trackingRevision: tracker.revision,
     };
 
@@ -1751,7 +1853,7 @@ function handleKeyUp(ev) {
     state.activeShifts.delete(ev.code);
     return;
   }
-  timing.recordKeyUp(ev.code, performance.now());
+  timing.recordKeyUp(ev.code, pressTime(ev));
   if (state.mode === 'anchor') {
     updateAnchorStatusBadge();
   }
@@ -1774,6 +1876,10 @@ function syncViewControls() {
 
 // Boot
 function init() {
+  checkButton.addEventListener('click', () => {
+    checkButton.blur();
+    toggleCheck();
+  });
   // Apply saved settings
   els.toggleMirror.checked = state.settings.mirrorX;
   els.toggleSwapHands.checked = state.settings.swapHands;

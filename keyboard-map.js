@@ -384,7 +384,7 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
       const observedWeight = samples.reduce((sum, s) => sum + s.weight, 0);
       let cumulative = 0;
       const distance = samples.find((s) => (cumulative += s.weight) >= observedWeight / 2).distance;
-      return { fingerId, distance, coverage: observedWeight / totalWeight };
+      return { fingerId, distance, observations: samples.length, coverage: observedWeight / totalWeight };
     })
     .sort((a, b) => a.distance - b.distance);
 
@@ -411,7 +411,7 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
     Math.min(0.99, proximityScore * 0.55 + marginScore * 0.2 + support * 0.25) * 100
   );
 
-  if (margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
+  if (closest.observations < 2 || margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
     return {
       status: 'unknown',
       reason: 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',
