@@ -36,9 +36,14 @@
         </div>
       </div>
 
-      <button type="button" class="btn btn-secondary" id="openIpadModalBtn">
-        iPad Camera Setup
-      </button>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="toggleConsoleBtn">
+          Console
+        </button>
+        <button type="button" class="btn btn-secondary" id="openIpadModalBtn">
+          iPad Camera Setup
+        </button>
+      </div>
     </header>
 
     <main class="workspace">
@@ -115,12 +120,13 @@
 
         <div class="recognition-controls">
           <label for="analysisWait">Finger feedback wait (ms)</label>
-          <input id="analysisWait" type="number" min="250" max="2000" step="250" value="1000" aria-describedby="analysisWaitHint" />
+          <input id="analysisWait" type="number" min="150" max="2000" step="50" value="300" aria-describedby="analysisWaitHint" />
           <span id="analysisWaitHint">Uses a local tracking cache. Typed keys appear immediately.</span>
         </div>
         <div class="recognition-controls">
           <label for="cameraDelay">Camera delay (ms)</label>
-          <input id="cameraDelay" type="number" min="0" max="1500" step="20" value="80" aria-describedby="cameraDelayHint" />
+          <input id="cameraDelay" type="number" min="0" max="1500" step="20" value="120" aria-describedby="cameraDelayHint" />
+          <button type="button" class="btn btn-ghost btn-sm" id="autoSyncDelayBtn" disabled title="Set Camera delay from your measured fingertip arrival offset">Auto-Sync</button>
           <span id="cameraDelayHint">Try 0 for a local webcam; increase if phone video trails your presses.</span>
         </div>
         <p class="camera-guidance" id="cameraGuidance" data-state="idle" role="status">Start the camera to check setup.</p>
@@ -168,6 +174,7 @@
         <div class="mode-bar">
           <div class="mode-pills" id="modePills" role="tablist" aria-label="Practice modes">
             <button type="button" class="mode-pill active" data-mode="habits">Bad-Habit Keys</button>
+            <button type="button" class="mode-pill" data-mode="flow">60+ WPM Flow</button>
             <button type="button" class="mode-pill" data-mode="anchor">Anchor Drills</button>
             <button type="button" class="mode-pill" data-mode="homerow">Home Row</button>
             <button type="button" class="mode-pill" data-mode="words">Common Words</button>
@@ -240,6 +247,23 @@
         </div>
       </section>
     </main>
+
+    <!-- Live Telemetry Console -->
+    <section class="panel console-panel" id="debugConsolePanel">
+      <div class="console-header">
+        <div>
+          <h3>Live Telemetry Console <span class="muted">(saved to <code>session-log.jsonl</code>)</span></h3>
+        </div>
+        <div class="console-actions">
+          <button type="button" class="btn btn-sm btn-good" id="markGoodBtn">Mark GOOD ✓</button>
+          <button type="button" class="btn btn-sm btn-bad" id="markBadBtn">Mark BAD ✗</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearLogBtn">Clear Log</button>
+        </div>
+      </div>
+      <div class="console-log" id="debugConsoleLog" role="log" aria-live="off">
+        <div class="log-line unknown">Ready — type a few words, then click Mark GOOD or Mark BAD (or tell me in chat) so we can analyze real frame timing and distances.</div>
+      </div>
+    </section>
   </div>
 
   <!-- iPad Camera Setup Modal -->

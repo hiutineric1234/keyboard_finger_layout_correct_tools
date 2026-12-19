@@ -259,10 +259,20 @@ export const PRACTICE_MODES = {
     label: 'Bad-Habit Keys',
     description: 'Targets commonly cheated keys: b, t, y, c, p, q, z, n, g, v.',
     prompts: [
-      'by try cap quiz van big toy gym cup zap',
-      'bring type calm quick nerve glove point zip',
-      'tv bg ny cp qz vb tg yn cv pq zb nt',
-      'back to very crazy purple young giant zone',
+      'by try cap quiz van big toy gym cup zap bring type calm quick nerve glove point zip',
+      'tv bg ny cp qz vb tg yn cv pq zb nt back to very crazy purple young giant zone',
+      'top box pay zip cup quit van gym buy try quick brown jump crazy point glove never',
+    ],
+  },
+  flow: {
+    id: 'flow',
+    label: '60+ WPM Flow',
+    description: 'Longer smooth lines designed for steady 60 to 80 WPM touch-typing rhythm.',
+    prompts: [
+      'keep your wrists relaxed and let each finger return smoothly to the home row after every reach across the keyboard',
+      'steady typing rhythm beats raw bursts of speed when retraining muscle memory for your pinky and ring fingers every day',
+      'practice clean transitions from o to p and from b to n so both hands stay balanced across long everyday sentences',
+      'the quick brown fox jumps over the lazy dog while calm fingers glide smoothly between common english words and spaces',
     ],
   },
   anchor: {
@@ -287,15 +297,15 @@ export const PRACTICE_MODES = {
     label: 'Common Words',
     description: 'Smooth everyday words to test real typing rhythm and cross-hand habits.',
     prompts: [
-      'the quick brown fox jumps over the lazy dog',
-      'type slow at first so every finger learns its home',
-      'good habits come from calm and steady practice',
-      'left index hits b and right index hits n and m',
+      'the quick brown fox jumps over the lazy dog and every finger glides back home cleanly',
+      'type slow at first so every finger learns its home then build smooth rhythm past sixty words',
+      'good habits come from calm and steady practice with both hands balanced over the center keys',
+      'left index hits b and right index hits n and m while pinkies handle q a z p and semicolon',
     ],
   },
 };
 
-export const MAX_MATCH_DISTANCE = 0.95;
+export const MAX_MATCH_DISTANCE = 1.25;
 
 /**
  * Evaluate which fingertip most likely pressed `code` using recent frame snapshots.
@@ -401,7 +411,7 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
     Math.min(0.99, proximityScore * 0.55 + marginScore * 0.2 + support * 0.25) * 100
   );
 
-  if (margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 60) {
+  if (margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
     return {
       status: 'unknown',
       reason: 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',

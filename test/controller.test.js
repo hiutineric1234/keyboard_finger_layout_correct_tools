@@ -65,17 +65,17 @@ function samples() {
   } }] }));
 }
 
-test('key input is immediate but finger scoring waits one second and reads cached frames', () => {
+test('key input is immediate but finger scoring waits 300ms and reads cached frames', () => {
   const app = controller();
   app.press('KeyF');
   assert.equal(app.state.results[0].char, 'f');
   assert.equal(app.state.fingerEvaluated, 0);
   app.tracker.buffer = samples();
-  app.at(1999);
-  app.resolvePendingEvals(1999);
+  app.at(1299);
+  app.resolvePendingEvals(1299);
   assert.equal(app.state.fingerEvaluated, 0);
-  app.at(2000);
-  app.resolvePendingEvals(2000);
+  app.at(1300);
+  app.resolvePendingEvals(1300);
   assert.equal(app.state.fingerCorrect, 1);
   assert.equal(app.state.results[0].cls, 'ok');
 });
@@ -86,8 +86,8 @@ test('rapid consecutive keys receive separate camera windows', () => {
   app.at(1080);
   app.press('KeyG');
   const [first, second] = app.state.pendingEvals;
-  assert.equal(first.endTs, 1120);
-  assert.equal(second.startTs, 1120);
+  assert.equal(first.endTs, 1160);
+  assert.equal(second.startTs, 1160);
   assert.ok(first.endTs < second.targetTs);
 });
 
@@ -114,7 +114,7 @@ test('prompt completion waits for the final cached evaluation', () => {
   app.press('KeyG'); // Additional presses during completion do not crash or shift the prompt.
   assert.equal(app.state.totalTyped, 1);
   app.tracker.buffer = samples();
-  app.at(2000);
-  app.resolvePendingEvals(2000);
+  app.at(1300);
+  app.resolvePendingEvals(1300);
   assert.equal(app.state.fingerCorrect, 1);
 });

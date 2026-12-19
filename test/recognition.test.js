@@ -38,6 +38,16 @@ test('ambiguous, far away, one-frame, and repeated-frame matches stay unverified
   ]) assert.equal(evaluateFingerMatch('KeyF', samples).status, 'unknown');
 });
 
+test('fast 60-80 WPM reach with clear margin scores cleanly while distant points stay unverified', () => {
+  const reach = { 'L-Index': [3.97, 1], 'L-Middle': [2.25, 1] }; // 0.72u from F, 1.0u margin
+  const res = evaluateFingerMatch('KeyF', [frame(0, reach), frame(33, reach)]);
+  assert.equal(res.status, 'correct');
+  assert.equal(res.predictedFinger, 'L-Index');
+
+  const tooFar = { 'L-Index': [5.0, 1] }; // 1.75u from F
+  assert.equal(evaluateFingerMatch('KeyF', [frame(0, tooFar), frame(33, tooFar)]).status, 'unknown');
+});
+
 test('space accepts either thumb anywhere within the physical spacebar', () => {
   const points = { 'L-Thumb': [2.2, 3.1], 'R-Thumb': [6.5, 3.1], 'R-Index': [6, 1] };
   assert.equal(evaluateFingerMatch('Space', [frame(0, points), frame(33, points)]).status, 'correct');

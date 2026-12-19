@@ -20,8 +20,8 @@ Open **http://localhost:8765** in Chrome or Edge. If that port is busy, use the 
 ### Recognition and the one-second cache
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.
-- **Finger feedback wait** defaults to **1000 ms** (adjustable 250–2000 ms). A local memory cache keeps up to four seconds / 300 tracking snapshots. After the wait, each press is scored using snapshots around its original timestamp, not where your fingers rest one second later. Raw video is not recorded or saved.
-- **Camera delay** shifts the expected video timestamp to match a delayed phone/webcam feed. Start near 0 ms for a local webcam; increase it if the video trails your physical presses. Waiting longer and aligning video delay are separate controls.
+- **Finger feedback wait** defaults to **300 ms** (adjustable 150–2000 ms). A local memory cache keeps up to four seconds / 300 tracking snapshots. After the wait, each press is scored using snapshots around its original timestamp, not where your fingers rest later. Raw video is not recorded or saved.
+- **Camera delay** defaults to **120 ms** and shifts the expected video timestamp to match a delayed phone/webcam feed. Start near 0 ms for a local webcam, or click **Auto-Sync** after 5+ presses to set it from your measured fingertip arrival offset. Waiting longer and aligning video delay are separate controls.
 - Only independent camera frames count. Matching uses a weighted median, agreement across at least two frames, proximity, and separation from competing fingers. Unclear matches stay **unverified** and do not reduce finger accuracy or add wrong-finger habits. Confidence is a heuristic score, not a calibrated probability.
 - Neighboring keystrokes split their frame windows at the midpoint, so a later reach cannot win an earlier press. At very high typing speeds or low frame rates, some presses will remain unverified.
 - Old poses are not reused after detection drops. A view/grid change clears the tracking cache. Show both hands initially to establish left/right identity; a briefly obscured hand can retain its identity by wrist position.
@@ -61,7 +61,7 @@ Click **`Auto-Fit Hands (ASDF JKL;)`**, rest your fingers on the home row (`F` &
 | [homography.js](homography.js) | Pure 2D planar homography solver (`computeHomography`, `invert3x3`, `applyHomography`), square-keycap builder (`buildSquareCornersFromQP`), pixel-space transforms (`transformCorners`), and home-row auto-fitter (`fitCornersFromHomeRow`). |
 | [keyboard-map.js](keyboard-map.js) | 10-finger metadata, physical ANSI QWERTY coordinates, calibration anchors, practice drills (`PRACTICE_MODES`, `ANCHOR_DRILLS`), and pure `evaluateFingerMatch`. |
 | [timing-analyzer.js](timing-analyzer.js) | Pure `TimingAnalyzer` class (overlap warnings, Shift rule, adaptive median IKI baseline, slow-hop & fast-same-finger alerts, bigram delay tracker) and `fusePredictions`. |
-| [server.mjs](server.mjs) | Zero-dependency static HTTP server on port `8765` (with automatic port fallback). |
+| [server.mjs](server.mjs) | Zero-dependency static HTTP server on port `8765` (with automatic port fallback) plus `POST /api/log` and `POST /api/log/clear` writing `session-log.jsonl`. |
 
 ---
 
@@ -84,6 +84,20 @@ node --check server.mjs
 ```
 
 Pure ES modules (`homography.js`, `keyboard-map.js`, `timing-analyzer.js`) have zero DOM dependencies and can be imported directly in Node.js for unit tests.
+
+---
+
+## Measured Setup Baseline & Vision Handoff Notes
+
+From real iPad (Iriun) testing logged in `session-log.jsonl` (gitignored):
+- **Typing speed:** `~70 WPM` (median IKI `172 ms`, fastest bursts `61 ms`).
+- **Tracking health:** `30–31` real tracking fps at `640×360` inference canvas (`3–5` valid frames per keypress window at `Zoom 1.5×`, both hands visible).
+- **Measured alignment & latency:** Median fingertip distance `0.12` keycap widths; median peak arrival offset **`+128 ms`** (range `-49 ms` to `+646 ms` depending on reach/speed).
+- **Main remaining vision opportunities (for Astra 6.3 / next pass):**
+  1. **Velocity / dip-peak weighting:** Prefer the fingertip moving toward the pressed key rather than a resting neighbor.
+  2. **Per-key parallax offset learning:** Compensate systematic camera-angle bias on outer rows (`1–0`, `Z–/`).
+  3. **Web Worker / OffscreenCanvas inference:** Move MediaPipe `detectForVideo` off the main UI thread.
+  4. **Adaptive windowing:** Dynamically narrow/widen `CAM_WINDOW_MS` using live `fps` and measured `bestArrival` spread.
 
 ---
 

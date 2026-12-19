@@ -60,6 +60,7 @@ const els = {
   resetCornersBtn: document.getElementById('resetCornersBtn'),
   confirmGridBtn: document.getElementById('confirmGridBtn'),
   cameraDelay: document.getElementById('cameraDelay'),
+  autoSyncDelayBtn: document.getElementById('autoSyncDelayBtn'),
   analysisWait: document.getElementById('analysisWait'),
   cameraGuidance: document.getElementById('cameraGuidance'),
 
@@ -105,6 +106,13 @@ const els = {
   clearHabitsBtn: document.getElementById('clearHabitsBtn'),
   drillWeakBtn: document.getElementById('drillWeakBtn'),
 
+  toggleConsoleBtn: document.getElementById('toggleConsoleBtn'),
+  debugConsolePanel: document.getElementById('debugConsolePanel'),
+  debugConsoleLog: document.getElementById('debugConsoleLog'),
+  markGoodBtn: document.getElementById('markGoodBtn'),
+  markBadBtn: document.getElementById('markBadBtn'),
+  clearLogBtn: document.getElementById('clearLogBtn'),
+
   ipadModal: document.getElementById('ipadModal'),
   openIpadModalBtn: document.getElementById('openIpadModalBtn'),
   openIpadModalBtn2: document.getElementById('openIpadModalBtn2'),
@@ -123,7 +131,9 @@ const state = {
   H_keyToImg: null, // maps (kx, ky) -> normalized image (x, y)
   H_imgToKey: null, // maps normalized image (x, y) -> (kx, ky)
   calibrated: false, // verify saved alignment once per camera session/view
+  hasSavedCalibration: hasSavedCorners(),
   lastKeyCameraTs: null,
+  arrivalDeltas: [],
 
   dragIndex: -1,
   dragMode: null, // 'corner' | 'grid' | 'pan' | null
@@ -186,8 +196,45 @@ function loadCorners() {
   return DEFAULT_CORNERS.map((p) => ({ ...p }));
 }
 
+function hasSavedCorners() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CALIB);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return (
+      Array.isArray(parsed) &&
+      parsed.length === 4 &&
+      parsed.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getSuggestedDelayMs() {
+  if (state.arrivalDeltas.length < 5) return null;
+  const sorted = [...state.arrivalDeltas].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const med = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  return Math.round(med / 10) * 10;
+}
+
+function syncConfirmGridButton() {
+  const btn = els.confirmGridBtn;
+  if (!btn) return;
+  if (!tracker.isRunning) {
+    if (btn.dataset) delete btn.dataset.confirmed;
+    btn.textContent = 'Grid aligned';
+    return;
+  }
+  if (btn.dataset) btn.dataset.confirmed = String(state.calibrated);
+  btn.textContent = state.calibrated ? 'Grid Aligned ✓' : 'Confirm Grid!';
+}
+
 function saveCorners() {
   state.calibrated = Boolean(state.H_imgToKey);
+  state.hasSavedCalibration = true;
+  syncConfirmGridButton();
   try {
     localStorage.setItem(STORAGE_KEY_CALIB, JSON.stringify(state.corners));
   } catch {
@@ -205,8 +252,8 @@ function loadSettings() {
     swapHands: false,
     showGrid: true,
     deviceId: '',
-    cameraDelayMs: 80,
-    analysisWaitMs: 1000,
+    cameraDelayMs: 120,
+    analysisWaitMs: 300,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -222,7 +269,7 @@ function loadSettings() {
     merged.panX = Math.max(-0.45, Math.min(0.45, Number(merged.panX) || 0));
     merged.panY = Math.max(-0.45, Math.min(0.45, Number(merged.panY) || 0));
     merged.cameraDelayMs = Math.max(0, Math.min(1500, Number(merged.cameraDelayMs) || 0));
-    merged.analysisWaitMs = Math.max(250, Math.min(2000, Number(merged.analysisWaitMs) || 1000));
+    merged.analysisWaitMs = Math.max(150, Math.min(2000, Number(merged.analysisWaitMs) || 300));
     return merged;
   } catch {
     return defaults;
@@ -252,6 +299,7 @@ function applyTrackerOrientation(options) {
   if (tracker.revision !== revision) {
     state.calibrated = false;
     state.lastKeyCameraTs = null;
+    syncConfirmGridButton();
   }
 }
 
@@ -296,11 +344,12 @@ async function handleToggleCamera() {
     els.cameraPlaceholder.hidden = false;
     els.handsReadout.textContent = 'Hands detected: 0';
     setStatus('Camera off', 'idle');
+    syncConfirmGridButton();
     return;
   }
 
   els.toggleCameraBtn.disabled = true;
-  state.calibrated = false;
+  state.calibrated = Boolean(state.hasSavedCalibration && state.H_imgToKey);
   state.lastKeyCameraTs = null;
   try {
     setStatus('Requesting camera…', 'loading');
@@ -334,12 +383,14 @@ async function handleToggleCamera() {
     }
 
     setStatus('Tracking active', 'ready');
+    syncConfirmGridButton();
   } catch (err) {
     console.error('Camera start failed:', err);
     tracker.stopCamera();
     els.cameraPlaceholder.hidden = false;
     els.toggleCameraBtn.textContent = 'Start Camera';
     setStatus(`Camera error: ${err?.name || 'unavailable'}`, 'error');
+    syncConfirmGridButton();
   } finally {
     els.toggleCameraBtn.disabled = false;
   }
@@ -347,6 +398,7 @@ async function handleToggleCamera() {
 
 async function handleCameraSwitch() {
   state.calibrated = false;
+  syncConfirmGridButton();
   state.settings.deviceId = els.cameraSelect.value;
   saveSettings();
   els.cameraSelect.blur();
@@ -658,6 +710,32 @@ function renderLoop() {
   state.rafId = requestAnimationFrame(renderLoop);
 }
 
+function emitTelemetry(kind, payload, lineText, lineClass = 'unknown') {
+  if (typeof console !== 'undefined' && console.log) {
+    console.log(`[FingerSense] ${lineText}`);
+  }
+
+  const logEl = els.debugConsoleLog;
+  if (logEl && typeof logEl.appendChild === 'function' && typeof document !== 'undefined') {
+    const line = document.createElement('div');
+    line.className = `log-line ${lineClass}`;
+    line.textContent = lineText;
+    logEl.appendChild(line);
+    while (logEl.children && logEl.children.length > 150) {
+      logEl.removeChild(logEl.firstChild);
+    }
+    logEl.scrollTop = logEl.scrollHeight || 0;
+  }
+
+  if (typeof fetch === 'function') {
+    fetch('/api/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, ...payload, line: lineText }),
+    }).catch(() => {});
+  }
+}
+
 function commitEvaluation(job, camPred) {
   const fused = fusePredictions(camPred, job.timingPred, job.keyInfo);
   if (job.anchorLiftedMsg) {
@@ -734,6 +812,56 @@ function commitEvaluation(job, camPred) {
   } else if (fused.status === 'correct') {
     flashKey(job.code, 'flash-ok');
   }
+
+  const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
+  if (
+    diag?.bestArrival &&
+    diag.bestArrival.deltaMs >= 0 &&
+    diag.bestArrival.deltaMs <= 500 &&
+    diag.bestArrival.dist <= 0.65
+  ) {
+    state.arrivalDeltas.push(diag.bestArrival.deltaMs);
+    if (state.arrivalDeltas.length > 15) state.arrivalDeltas.shift();
+    const suggested = getSuggestedDelayMs();
+    if (els.autoSyncDelayBtn) {
+      els.autoSyncDelayBtn.disabled = suggested === null;
+      els.autoSyncDelayBtn.textContent = suggested !== null ? `Auto-Sync (${suggested}ms)` : 'Auto-Sync';
+    }
+  }
+  const payload = {
+    code: job.code,
+    expected: job.keyInfo.expectedFingers,
+    fusedStatus: fused.status,
+    camStatus: camPred.status,
+    predictedFinger: camPred.predictedFinger || null,
+    confidence: camPred.confidence ?? null,
+    distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
+    reason: camPred.reason || null,
+    timingStatus: job.timingPred?.status || null,
+    iki: job.timingPred?.iki ?? null,
+    calibrated: state.calibrated,
+    cameraDelayMs: state.settings.cameraDelayMs,
+    analysisWaitMs: state.settings.analysisWaitMs,
+    zoom: state.settings.zoom,
+    rotation: state.settings.rotation,
+    diag,
+  };
+  const winText = diag ? `win=${diag.windowValidFrames}/${diag.windowFrames} fps=${diag.fps} h=${diag.handsNow}` : '';
+  const topText = diag?.top3Window?.length
+    ? `top=[${diag.top3Window.map((t) => `${t.fingerId}:${t.dist}`).join(',')}]`
+    : 'top=[]';
+  const arrText = diag?.bestArrival
+    ? `best=@${diag.bestArrival.deltaMs >= 0 ? '+' : ''}${diag.bestArrival.deltaMs}ms(${diag.bestArrival.fingerId}:${diag.bestArrival.dist})`
+    : 'best=none';
+  const label = job.keyInfo.label === 'Space' ? 'SPACE' : job.keyInfo.label;
+  const camSummary =
+    camPred.status === 'unknown'
+      ? `UNVERIFIED(${camPred.reason || 'unknown'})`
+      : `${camPred.status.toUpperCase()}:${camPred.predictedFinger}(d=${payload.distance},c=${payload.confidence}%)`;
+  const lineText = `[${label}] ${camSummary} | ${winText} | ${topText} | ${arrText}`;
+  const lineClass =
+    fused.status === 'correct' ? 'ok' : fused.status === 'wrong' || fused.status === 'suspicious' ? 'warn' : 'unknown';
+  emitTelemetry('eval', payload, lineText, lineClass);
 
   renderPrompt();
   updateMetrics();
@@ -1375,7 +1503,14 @@ function handleKeyDown(ev) {
   if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
   if (!els.ipadModal.hidden) return;
   const tag = ev.target?.tagName;
-  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const inputType = ev.target?.type;
+  if (
+    tag === 'SELECT' ||
+    tag === 'TEXTAREA' ||
+    (tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(inputType))
+  ) {
+    return;
+  }
 
   if (ev.code === 'Space' || ev.code === 'Slash') {
     ev.preventDefault();
@@ -1602,7 +1737,7 @@ function handleKeyDown(ev) {
         ) {
           setMode(state.mode);
         }
-      }, Math.max(700, state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS) + 100);
+      }, Math.max(320, state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS) + 60);
     }
   }
 
@@ -1654,6 +1789,7 @@ function init() {
   });
 
   recomputeHomographies();
+  syncConfirmGridButton();
   buildKeyboardUI();
   setupCanvasInteractions();
   setMode('habits');
@@ -1678,15 +1814,34 @@ function init() {
   });
   els.analysisWait.value = String(state.settings.analysisWaitMs);
   els.analysisWait.addEventListener('change', () => {
-    state.settings.analysisWaitMs = Math.max(250, Math.min(2000, Number(els.analysisWait.value) || 1000));
+    state.settings.analysisWaitMs = Math.max(150, Math.min(2000, Number(els.analysisWait.value) || 300));
     els.analysisWait.value = String(state.settings.analysisWaitMs);
     saveSettings();
     els.analysisWait.blur();
   });
+  if (els.autoSyncDelayBtn) {
+    els.autoSyncDelayBtn.addEventListener('click', () => {
+      const suggested = getSuggestedDelayMs();
+      if (suggested === null) return;
+      state.settings.cameraDelayMs = suggested;
+      els.cameraDelay.value = String(suggested);
+      tracker.resetTracking();
+      state.lastKeyCameraTs = null;
+      saveSettings();
+      emitTelemetry(
+        'sync',
+        { cameraDelayMs: suggested, samples: state.arrivalDeltas.length },
+        `=== AUTO-SYNCED CAMERA DELAY: ${suggested}ms (median of ${state.arrivalDeltas.length} reaches) ===`,
+        'good'
+      );
+      els.autoSyncDelayBtn.blur();
+    });
+  }
   els.confirmGridBtn.addEventListener('click', () => {
     if (tracker.isRunning && state.H_imgToKey) {
       tracker.resetTracking();
       state.calibrated = true;
+      syncConfirmGridButton();
     }
     els.confirmGridBtn.blur();
   });
@@ -1723,6 +1878,15 @@ function init() {
   els.zoomSlider.addEventListener('change', () => {
     saveSettings();
     els.zoomSlider.blur();
+  });
+  els.zoomSlider.addEventListener('pointerup', () => {
+    els.zoomSlider.blur();
+  });
+  els.promptCard.addEventListener('click', () => {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) {
+      active.blur?.();
+    }
   });
   els.resetViewBtn.addEventListener('click', () => {
     state.settings.rotation = 0;
@@ -1776,6 +1940,8 @@ function init() {
     recomputeHomographies();
     saveCorners();
     state.calibrated = false;
+    state.hasSavedCalibration = false;
+    syncConfirmGridButton();
     els.resetCornersBtn.blur();
   });
 
@@ -1837,6 +2003,60 @@ function init() {
     els.drillWeakBtn.blur();
     buildWeakKeyDrill();
   });
+
+  if (els.toggleConsoleBtn && els.debugConsolePanel) {
+    els.toggleConsoleBtn.addEventListener('click', () => {
+      els.debugConsolePanel.hidden = !els.debugConsolePanel.hidden;
+      els.toggleConsoleBtn.blur();
+    });
+  }
+  if (els.markGoodBtn) {
+    els.markGoodBtn.addEventListener('click', () => {
+      emitTelemetry(
+        'feedback',
+        {
+          verdict: 'GOOD',
+          cameraDelayMs: state.settings.cameraDelayMs,
+          analysisWaitMs: state.settings.analysisWaitMs,
+          zoom: state.settings.zoom,
+          rotation: state.settings.rotation,
+          fps: tracker.fps,
+          handsNow: tracker.lastHands.length,
+        },
+        `=== USER MARKED: GOOD (delay=${state.settings.cameraDelayMs}ms, wait=${state.settings.analysisWaitMs}ms, zoom=${state.settings.zoom.toFixed(1)}x, fps=${tracker.fps}) ===`,
+        'good'
+      );
+      els.markGoodBtn.blur();
+    });
+  }
+  if (els.markBadBtn) {
+    els.markBadBtn.addEventListener('click', () => {
+      emitTelemetry(
+        'feedback',
+        {
+          verdict: 'BAD',
+          cameraDelayMs: state.settings.cameraDelayMs,
+          analysisWaitMs: state.settings.analysisWaitMs,
+          zoom: state.settings.zoom,
+          rotation: state.settings.rotation,
+          fps: tracker.fps,
+          handsNow: tracker.lastHands.length,
+        },
+        `=== USER MARKED: BAD (delay=${state.settings.cameraDelayMs}ms, wait=${state.settings.analysisWaitMs}ms, zoom=${state.settings.zoom.toFixed(1)}x, fps=${tracker.fps}) ===`,
+        'bad'
+      );
+      els.markBadBtn.blur();
+    });
+  }
+  if (els.clearLogBtn) {
+    els.clearLogBtn.addEventListener('click', () => {
+      if (els.debugConsoleLog) els.debugConsoleLog.innerHTML = '';
+      if (typeof fetch === 'function') {
+        fetch('/api/log/clear', { method: 'POST' }).catch(() => {});
+      }
+      els.clearLogBtn.blur();
+    });
+  }
 
   els.openIpadModalBtn.addEventListener('click', () => {
     els.openIpadModalBtn.blur();

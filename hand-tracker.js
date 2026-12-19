@@ -6,7 +6,7 @@
  */
 
 import { applyHomography } from './homography.js';
-import { HAND_TIP_MAP, evaluateFingerMatch } from './keyboard-map.js';
+import { HAND_TIP_MAP, KEYS, evaluateFingerMatch } from './keyboard-map.js';
 
 const MP_BUNDLE_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs';
 const MP_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
@@ -233,7 +233,7 @@ export class HandTracker {
     const vh = this.video.videoHeight;
     const baseW = Math.max(vw, vh);
     const baseH = Math.min(vw, vh);
-    const capScale = Math.min(1, 960 / baseW, 540 / baseH);
+    const capScale = Math.min(1, 640 / baseW, 360 / baseH);
     const outW = Math.round(baseW * capScale);
     const outH = Math.round(baseH * capScale);
     if (this.workCanvas.width !== outW || this.workCanvas.height !== outH) {
@@ -394,6 +394,77 @@ export class HandTracker {
     }
 
     return evaluateFingerMatch(code, []);
+  }
+
+  /**
+   * Read-only diagnostic inspection of buffered tracking frames for a keypress.
+   * Reports frame coverage, top-3 closest fingers inside [startTs, endTs], and
+   * the true closest arrival offset across [pressTs - 50, pressTs + 650].
+   */
+  inspectPressWindow(code, pressTs, startTs, endTs) {
+    const key = KEYS[code];
+    const inWindow = this.buffer.filter((f) => f.ts >= startTs && f.ts <= endTs);
+    const validInWindow = inWindow.filter((f) => Array.isArray(f.hands) && f.hands.length > 0);
+
+    const distToKey = (pt) => {
+      if (!key || !pt || !Number.isFinite(pt.kx) || !Number.isFinite(pt.ky)) return Infinity;
+      if (code === 'Space') {
+        const clampedX = Math.max(key.kx - key.width / 2, Math.min(key.kx + key.width / 2, pt.kx));
+        const clampedY = Math.max(key.ky - 0.45, Math.min(key.ky + 0.45, pt.ky));
+        return Math.hypot(pt.kx - clampedX, pt.ky - clampedY);
+      }
+      return Math.hypot(pt.kx - key.kx, pt.ky - key.ky);
+    };
+
+    const bestInWindow = new Map();
+    for (const frame of validInWindow) {
+      for (const hand of frame.hands) {
+        if (!hand?.tips) continue;
+        for (const [fingerId, pt] of Object.entries(hand.tips)) {
+          const d = distToKey(pt);
+          if (!Number.isFinite(d)) continue;
+          const prev = bestInWindow.get(fingerId);
+          if (prev === undefined || d < prev) bestInWindow.set(fingerId, d);
+        }
+      }
+    }
+
+    const top3Window = Array.from(bestInWindow.entries())
+      .map(([fingerId, dist]) => ({ fingerId, dist: +dist.toFixed(2) }))
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 3);
+
+    let bestArrival = null;
+    if (key) {
+      for (const frame of this.buffer) {
+        if (frame.ts < pressTs - 50 || frame.ts > pressTs + 650) continue;
+        if (!Array.isArray(frame.hands) || frame.hands.length === 0) continue;
+        for (const hand of frame.hands) {
+          if (!hand?.tips) continue;
+          for (const [fingerId, pt] of Object.entries(hand.tips)) {
+            const d = distToKey(pt);
+            if (!Number.isFinite(d)) continue;
+            if (!bestArrival || d < bestArrival.dist) {
+              bestArrival = {
+                deltaMs: Math.round(frame.ts - pressTs),
+                fingerId,
+                dist: +d.toFixed(2),
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      fps: this.fps,
+      handsNow: this.lastHands.length,
+      bufferLen: this.buffer.length,
+      windowFrames: inWindow.length,
+      windowValidFrames: validInWindow.length,
+      top3Window,
+      bestArrival,
+    };
   }
 
   /**
