@@ -174,6 +174,8 @@
         <div class="mode-bar">
           <div class="mode-pills" id="modePills" role="tablist" aria-label="Practice modes">
             <button type="button" class="mode-pill active" data-mode="habits">Bad-Habit Keys</button>
+            <button type="button" class="mode-pill" data-mode="articles">Articles</button>
+            <button type="button" class="mode-pill" data-mode="ime">Chinese / IME</button>
             <button type="button" class="mode-pill" data-mode="flow">60+ WPM Flow</button>
             <button type="button" class="mode-pill" data-mode="anchor">Anchor Drills</button>
             <button type="button" class="mode-pill" data-mode="homerow">Home Row</button>
@@ -222,13 +224,60 @@
               <button type="button" class="btn btn-ghost btn-sm" id="nextAnchorDrillBtn">Next Drill</button>
             </div>
           </div>
+
+          <!-- Open-Source Article Picker & Weak-Key Recommender -->
+          <div class="article-bar" id="articleBar" hidden>
+            <div class="article-controls">
+              <select id="articleFocusSelect" aria-label="Filter articles by target key">
+                <option value="auto">Auto: My Weak Keys</option>
+                <option value="all">All Articles</option>
+              </select>
+              <select id="articleSelect" aria-label="Select practice article"></select>
+              <button type="button" class="btn btn-secondary btn-sm" id="nextArticleBtn">Next Recommended</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="fetchWikiBtn">+ Wikipedia</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="openPasteArticleBtn">+ Paste</button>
+            </div>
+            <div class="article-meta" id="articleMeta">Loading open-source article library…</div>
+          </div>
+
+          <!-- Chinese / IME Input Capture Panel -->
+          <div class="ime-panel" id="imePanel" hidden>
+            <div class="ime-header">
+              <span class="muted">Type Chinese (Cangjie / Pinyin / Zhuyin) below — physical QWERTY keys are graded live and saved to your accuracy heatmap (ready for <strong>Improve Training V2 Project</strong>).</span>
+              <div class="ime-actions">
+                <span class="ime-badge" id="imeStatusBadge" data-composing="false">IME Ready</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="clearImeBtn">Clear Text</button>
+              </div>
+            </div>
+            <textarea id="imeInput" rows="3" placeholder="Switch to your Chinese IME and type your lesson here…"></textarea>
+            <div class="ime-session-summary" id="imeSessionSummary">ZH/IME tracked: 0 keys • EN tracked: 0 keys</div>
+          </div>
+
           <div class="prompt-text" id="promptText"></div>
         </div>
 
-        <!-- On-Screen Color-Coded Keyboard -->
+        <!-- On-Screen Color-Coded Keyboard (Accuracy Heatmap + Finger Zones) -->
         <div class="keyboard-card">
+          <div class="kb-toolbar">
+            <div class="kb-view-toggle" role="tablist" aria-label="Keyboard display mode">
+              <button type="button" class="kb-view-btn active" id="kbViewHeatmap" data-kb-view="heatmap">Accuracy Heatmap</button>
+              <button type="button" class="kb-view-btn" id="kbViewZones" data-kb-view="zones">Finger Zones</button>
+            </div>
+            <div class="heat-legend" id="heatLegend">
+              <span class="dot-legend"><i class="heat-dot-good"></i>Good ≥85%</span>
+              <span class="dot-legend"><i class="heat-dot-little"></i>Little 60–84%</span>
+              <span class="dot-legend"><i class="heat-dot-bad"></i>Very wrong &lt;60%</span>
+            </div>
+            <div class="kb-stats-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="exportStatsBtn">Export JSON</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetStatsBtn">Reset Stats</button>
+            </div>
+          </div>
           <div class="finger-legend" id="fingerLegend"></div>
           <div class="onscreen-keyboard" id="onscreenKeyboard"></div>
+          <div class="key-inspector" id="keyInspector">
+            <span class="muted">Hover or click any key above to inspect accuracy, common wrong finger, and find matching articles.</span>
+          </div>
         </div>
 
         <!-- Bad-Habit Tracker -->
@@ -270,6 +319,31 @@
         <div class="log-line unknown">Ready — type a few words, then click Mark GOOD or Mark BAD (or tell me in chat) so we can analyze real frame timing and distances.</div>
       </div>
     </section>
+  </div>
+
+  <!-- Paste Custom Article Modal -->
+  <div class="modal-backdrop" id="pasteArticleModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="pasteModalTitle">
+      <div class="modal-header">
+        <h2 id="pasteModalTitle">Add Custom Practice Article</h2>
+        <button type="button" class="btn btn-icon" id="closePasteModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Paste any English article or open-source text. FingerSense cleans smart punctuation and analyzes letter frequency automatically.</p>
+        <div class="modal-field">
+          <label for="pasteArticleTitle">Title</label>
+          <input type="text" id="pasteArticleTitle" placeholder="e.g. Custom C-Practice Passage" />
+        </div>
+        <div class="modal-field">
+          <label for="pasteArticleBody">Article text</label>
+          <textarea id="pasteArticleBody" rows="6" placeholder="Paste text here…"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="cancelPasteModalBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="savePasteArticleBtn">Add &amp; Practice</button>
+      </div>
+    </div>
   </div>
 
   <!-- iPad Camera Setup Modal -->

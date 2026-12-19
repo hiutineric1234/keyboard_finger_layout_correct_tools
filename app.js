@@ -19,9 +19,27 @@ import {
 } from './homography.js';
 import { HAND_CONNECTIONS, HandTracker } from './hand-tracker.js';
 import { cameraGuidance } from './camera-diagnostics.js';
+import {
+  computeFingerStats,
+  createEmptyStats,
+  getKeySummary,
+  getSessionTotals,
+  getWeakKeys,
+  mergeStats,
+  normalizeStats,
+  recordKeyResult,
+} from './stats-store.js';
+import {
+  cleanExternalText,
+  indexArticles,
+  recommendArticles,
+} from './article-matcher.js';
+import { initBridge } from './fingersense-bridge.js';
 
 const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
 const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
+const STORAGE_KEY_STATS = 'fingersense.lifetime-stats.v1';
+const STORAGE_KEY_CUSTOM_ARTICLES = 'fingersense.custom-articles.v1';
 const CAM_WINDOW_MS = 70;
 
 // True 4.5:1 ANSI Q->P / Z->/ proportions for a 16:9 canvas
@@ -96,10 +114,35 @@ const els = {
   anchorInstruction: document.getElementById('anchorInstruction'),
   anchorStatusBadge: document.getElementById('anchorStatusBadge'),
   nextAnchorDrillBtn: document.getElementById('nextAnchorDrillBtn'),
+  articleBar: document.getElementById('articleBar'),
+  articleFocusSelect: document.getElementById('articleFocusSelect'),
+  articleSelect: document.getElementById('articleSelect'),
+  nextArticleBtn: document.getElementById('nextArticleBtn'),
+  fetchWikiBtn: document.getElementById('fetchWikiBtn'),
+  openPasteArticleBtn: document.getElementById('openPasteArticleBtn'),
+  articleMeta: document.getElementById('articleMeta'),
+  imePanel: document.getElementById('imePanel'),
+  imeInput: document.getElementById('imeInput'),
+  imeStatusBadge: document.getElementById('imeStatusBadge'),
+  clearImeBtn: document.getElementById('clearImeBtn'),
+  imeSessionSummary: document.getElementById('imeSessionSummary'),
   promptText: document.getElementById('promptText'),
 
+  kbViewHeatmap: document.getElementById('kbViewHeatmap'),
+  kbViewZones: document.getElementById('kbViewZones'),
+  heatLegend: document.getElementById('heatLegend'),
+  exportStatsBtn: document.getElementById('exportStatsBtn'),
+  resetStatsBtn: document.getElementById('resetStatsBtn'),
   fingerLegend: document.getElementById('fingerLegend'),
   onscreenKeyboard: document.getElementById('onscreenKeyboard'),
+  keyInspector: document.getElementById('keyInspector'),
+
+  pasteArticleModal: document.getElementById('pasteArticleModal'),
+  closePasteModalBtn: document.getElementById('closePasteModalBtn'),
+  cancelPasteModalBtn: document.getElementById('cancelPasteModalBtn'),
+  savePasteArticleBtn: document.getElementById('savePasteArticleBtn'),
+  pasteArticleTitle: document.getElementById('pasteArticleTitle'),
+  pasteArticleBody: document.getElementById('pasteArticleBody'),
 
   habitsTabs: document.getElementById('habitsTabs'),
   habitsList: document.getElementById('habitsList'),
@@ -150,6 +193,15 @@ const state = {
   keyEls: new Map(),
   anchorDrillIdx: 0,
   activeHabitsTab: 'fingers',
+  kbView: 'heatmap', // 'heatmap' | 'zones'
+  selectedKeyCode: null,
+  lifetimeStats: loadLifetimeStats(),
+  articles: [],
+  customArticles: loadCustomArticles(),
+  recommendedArticles: [],
+  articleFocus: 'auto', // 'auto' | 'all' | 'a'..'z'
+  selectedArticleId: null,
+  imeComposing: false,
   promptGeneration: 0,
   pendingEvals: [],
   evalSeq: 0,
@@ -789,6 +841,33 @@ function commitEvaluation(job, camPred) {
     renderHabits();
   }
 
+  // Persist verified accuracy verdict ('correct' | 'wrong') for heatmap & cross-project bridge
+  const sessionType = job.mode === 'ime' ? 'zh' : 'en';
+  if (
+    recordKeyResult(state.lifetimeStats, {
+      code: job.code,
+      status: fused.status,
+      predictedFinger: camPred.predictedFinger || null,
+      sessionType,
+    })
+  ) {
+    saveLifetimeStats();
+    renderKeyboardHeatmap();
+    updateImeSummary();
+    if (state.mode === 'articles' && state.articleFocus === 'auto') {
+      refreshArticleRecommendations(false);
+    }
+    notifyBridgeKeypress({
+      code: job.code,
+      key: job.keyInfo.label,
+      status: fused.status,
+      predictedFinger: camPred.predictedFinger || null,
+      expectedFingers: job.keyInfo.expectedFingers,
+      sessionType,
+      ts: Date.now(),
+    });
+  }
+
   let promptClass = 'unknown';
   let bannerStatus = 'idle';
   if (fused.status === 'correct') {
@@ -799,7 +878,7 @@ function commitEvaluation(job, camPred) {
     promptClass = 'warn';
   }
 
-  if (job.mode === 'sandbox') {
+  if (job.mode === 'sandbox' || job.mode === 'ime') {
     if (job.resultRef) {
       job.resultRef.cls = promptClass;
     }
@@ -1176,17 +1255,329 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// On-screen keyboard & legend
-function buildKeyboardUI() {
+let statsSaveTimer = null;
+
+function loadLifetimeStats() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STATS);
+    if (!raw) return createEmptyStats();
+    return normalizeStats(JSON.parse(raw));
+  } catch {
+    return createEmptyStats();
+  }
+}
+
+function saveLifetimeStats() {
+  try {
+    localStorage.setItem(STORAGE_KEY_STATS, JSON.stringify(state.lifetimeStats));
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof fetch === 'function' && typeof setTimeout === 'function') {
+    if (statsSaveTimer && typeof clearTimeout === 'function') clearTimeout(statsSaveTimer);
+    statsSaveTimer = setTimeout(() => {
+      fetch('/api/stats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.lifetimeStats),
+      }).catch(() => {});
+    }, 350);
+  }
+}
+
+async function syncStatsFromServer() {
+  if (typeof fetch !== 'function') return;
+  try {
+    const res = await fetch('/api/stats');
+    if (!res.ok) return;
+    const remote = await res.json();
+    state.lifetimeStats = mergeStats(state.lifetimeStats, remote);
+    try {
+      localStorage.setItem(STORAGE_KEY_STATS, JSON.stringify(state.lifetimeStats));
+    } catch {
+      // ignore storage errors
+    }
+    renderKeyboardHeatmap();
+    updateImeSummary();
+    if (state.articles.length > 0) refreshArticleRecommendations(false);
+  } catch {
+    // ignore when offline / static preview
+  }
+}
+
+function resetLifetimeStats() {
+  state.lifetimeStats = createEmptyStats();
+  try {
+    localStorage.removeItem(STORAGE_KEY_STATS);
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof fetch === 'function') {
+    fetch('/api/stats', { method: 'DELETE' }).catch(() => {});
+  }
+  renderKeyboardHeatmap();
+  updateImeSummary();
+  if (state.selectedKeyCode) renderKeyInspector(state.selectedKeyCode);
+  if (state.articles.length > 0) refreshArticleRecommendations(false);
+}
+
+function loadCustomArticles() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_ARTICLES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomArticles() {
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_ARTICLES, JSON.stringify(state.customArticles));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function updateImeSummary() {
+  if (!els.imeSessionSummary) return;
+  const totals = getSessionTotals(state.lifetimeStats);
+  els.imeSessionSummary.textContent = `ZH/IME tracked: ${totals.zh.total} keys (${totals.zh.wrong} wrong) • EN tracked: ${totals.en.total} keys (${totals.en.wrong} wrong)`;
+}
+
+function populateFocusSelect() {
+  if (!els.articleFocusSelect || !els.articleFocusSelect.appendChild) return;
+  els.articleFocusSelect.innerHTML = '';
+  const autoOpt = document.createElement('option');
+  autoOpt.value = 'auto';
+  autoOpt.textContent = 'Auto: My Weak Keys';
+  els.articleFocusSelect.appendChild(autoOpt);
+
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all';
+  allOpt.textContent = 'All Articles';
+  els.articleFocusSelect.appendChild(allOpt);
+
+  for (let code = 97; code <= 122; code++) {
+    const ch = String.fromCharCode(code);
+    const opt = document.createElement('option');
+    opt.value = ch;
+    opt.textContent = `Focus: ${ch.toUpperCase()}`;
+    els.articleFocusSelect.appendChild(opt);
+  }
+  els.articleFocusSelect.value = state.articleFocus;
+}
+
+function refreshArticleRecommendations(selectBest = false) {
+  const weakKeys = getWeakKeys(state.lifetimeStats, { minSamples: 1, limit: 5 });
+  const focusChar =
+    state.articleFocus === 'auto' || state.articleFocus === 'all'
+      ? null
+      : state.articleFocus;
+  const effectiveWeak = state.articleFocus === 'all' ? [] : weakKeys;
+
+  state.recommendedArticles = recommendArticles(state.articles, effectiveWeak, {
+    focusChar,
+    limit: 50,
+  });
+
+  if (els.articleSelect && els.articleSelect.appendChild) {
+    els.articleSelect.innerHTML = '';
+    for (const a of state.recommendedArticles) {
+      const opt = document.createElement('option');
+      opt.value = a.id;
+      opt.textContent = a.summary ? `${a.title} — ${a.summary}` : a.title;
+      els.articleSelect.appendChild(opt);
+    }
+    if (
+      !selectBest &&
+      state.selectedArticleId &&
+      state.recommendedArticles.some((a) => a.id === state.selectedArticleId)
+    ) {
+      els.articleSelect.value = state.selectedArticleId;
+    } else if (state.recommendedArticles.length > 0) {
+      state.selectedArticleId = state.recommendedArticles[0].id;
+      els.articleSelect.value = state.selectedArticleId;
+    }
+  }
+
+  renderArticleMeta();
+}
+
+function getSelectedArticle() {
+  return (
+    state.recommendedArticles.find((a) => a.id === state.selectedArticleId) ||
+    state.recommendedArticles[0] ||
+    null
+  );
+}
+
+function renderArticleMeta() {
+  if (!els.articleMeta) return;
+  const a = getSelectedArticle();
+  if (!a) {
+    els.articleMeta.textContent = 'No articles loaded yet. Click + Wikipedia or + Paste to add one.';
+    return;
+  }
+  const tags = (a.matchedKeys || [])
+    .map((m) => `<span class="article-tag">${escapeHtml(m.char.toUpperCase())}: ${m.count}× (${m.pct}%)</span>`)
+    .join('');
+  els.articleMeta.innerHTML = `${tags}<span><strong>${escapeHtml(a.author || 'Open Source')}</strong> · ${escapeHtml(a.license || 'Public Domain')} · ${a.stats?.wordCount || 0} words</span>`;
+}
+
+async function loadArticlesLibrary() {
+  let builtIn = [];
+  if (typeof fetch === 'function') {
+    try {
+      const res = await fetch('./data/articles.json');
+      if (res.ok) {
+        builtIn = await res.json();
+      }
+    } catch {
+      // ignore offline errors
+    }
+  }
+  state.articles = indexArticles([...state.customArticles, ...(Array.isArray(builtIn) ? builtIn : [])]);
+  refreshArticleRecommendations(true);
+  if (state.mode === 'articles') {
+    const a = getSelectedArticle();
+    if (a) {
+      state.targetText = a.text;
+      renderPrompt();
+      highlightTargetKey();
+    }
+  }
+}
+
+function addCustomArticle(title, rawText, author = 'Custom Article', license = 'User Supplied') {
+  const cleaned = cleanExternalText(rawText, 500);
+  if (cleaned.length < 20) return null;
+  const entry = {
+    id: `custom-${Date.now()}`,
+    title: String(title || 'Custom Article').trim().slice(0, 80),
+    author,
+    license,
+    category: 'Custom',
+    text: cleaned,
+  };
+  state.customArticles.unshift(entry);
+  if (state.customArticles.length > 20) state.customArticles.pop();
+  saveCustomArticles();
+
+  const indexed = indexArticles([entry])[0];
+  state.articles.unshift(indexed);
+  state.selectedArticleId = indexed.id;
+  refreshArticleRecommendations(false);
+  if (els.articleSelect) els.articleSelect.value = indexed.id;
+  setMode('articles');
+  return indexed;
+}
+
+const notifyBridgeKeypress = initBridge({
+  getStats: () => state.lifetimeStats,
+  resetStats: () => resetLifetimeStats(),
+  getMode: () => state.mode,
+});
+
+function renderKeyInspector(code) {
+  if (!els.keyInspector) return;
+  const key = KEYS[code];
+  if (!key) return;
+  const summary = getKeySummary(state.lifetimeStats, code);
+  const expected = key.expectedFingers.map((id) => FINGERS[id]?.label || id).join(' / ');
+  const pctText = summary.rate !== null ? `${Math.round(summary.rate * 100)}%` : '—';
+  const wrongText = summary.topWrongFinger
+    ? ` · Most common mistake: <strong>${escapeHtml(FINGERS[summary.topWrongFinger]?.label || summary.topWrongFinger)}</strong> (${summary.topWrongCount}×)`
+    : '';
+  const zhInfo = summary.sessions.zh.total > 0 ? ` · ZH: ${summary.sessions.zh.total}` : '';
+  const trainBtn =
+    /^[a-z]$/.test(key.char)
+      ? `<button type="button" class="btn btn-secondary btn-sm" id="trainInspectedKeyBtn" data-char="${key.char}">Train "${key.label}" Articles</button>`
+      : '';
+
+  els.keyInspector.innerHTML = `
+    <div>
+      <strong>${escapeHtml(key.label === 'Space' ? 'Space' : key.label)}</strong> (${escapeHtml(expected)})
+      <span class="inspector-badge ${summary.tier}">${escapeHtml(summary.tierLabel)} · ${pctText}</span>
+      <span class="muted">${summary.correct}✓ / ${summary.wrong}✗${zhInfo}</span>${wrongText}
+    </div>
+    ${trainBtn}
+  `;
+
+  const btn = document.getElementById('trainInspectedKeyBtn');
+  if (btn && btn.addEventListener) {
+    btn.addEventListener('click', () => {
+      state.articleFocus = btn.dataset.char;
+      if (els.articleFocusSelect) els.articleFocusSelect.value = state.articleFocus;
+      refreshArticleRecommendations(true);
+      setMode('articles');
+      btn.blur();
+    });
+  }
+}
+
+function renderKeyboardHeatmap() {
+  if (!els.fingerLegend || !els.fingerLegend.appendChild) return;
+  const isHeatmap = state.kbView === 'heatmap';
+
+  if (els.kbViewHeatmap?.classList) els.kbViewHeatmap.classList.toggle('active', isHeatmap);
+  if (els.kbViewZones?.classList) els.kbViewZones.classList.toggle('active', !isHeatmap);
+  if (els.heatLegend) els.heatLegend.hidden = !isHeatmap;
+
+  // Update 10-finger legend chips
+  const fingerStats = computeFingerStats(state.lifetimeStats);
   els.fingerLegend.innerHTML = '';
-  for (const fid of FINGER_ORDER) {
-    const f = FINGERS[fid];
+  for (const fs of fingerStats) {
     const chip = document.createElement('span');
-    chip.className = 'finger-chip';
-    chip.innerHTML = `<i style="background:${f.color}"></i>${f.shortLabel}`;
+    chip.className = isHeatmap && fs.tier !== 'nodata' ? `finger-chip tier-${fs.tier}` : 'finger-chip';
+    const pct = isHeatmap && fs.rate !== null ? ` ${Math.round(fs.rate * 100)}%` : '';
+    const dotColor =
+      isHeatmap && fs.tier === 'good'
+        ? '#22c55e'
+        : isHeatmap && fs.tier === 'little'
+          ? '#eab308'
+          : isHeatmap && fs.tier === 'bad'
+            ? '#ef4444'
+            : fs.color;
+    chip.innerHTML = `<i style="background:${dotColor}"></i>${fs.shortLabel}${pct}`;
+    chip.title =
+      fs.total > 0
+        ? `${fs.label}: ${Math.round(fs.rate * 100)}% (${fs.correct}✓ / ${fs.wrong}✗)`
+        : `${fs.label}: No verified data yet`;
     els.fingerLegend.appendChild(chip);
   }
 
+  // Update every keycap on the on-screen keyboard
+  for (const [code, keyEl] of state.keyEls.entries()) {
+    const k = KEYS[code];
+    const summary = getKeySummary(state.lifetimeStats, code);
+    keyEl.classList.remove('heat-good', 'heat-little', 'heat-bad', 'heat-nodata', 'selected-key');
+    if (isHeatmap) {
+      keyEl.classList.add(`heat-${summary.tier}`);
+    }
+    if (code === state.selectedKeyCode) {
+      keyEl.classList.add('selected-key');
+    }
+    const labelText = k.label === 'Space' ? 'SPACE' : k.label;
+    if (isHeatmap && summary.rate !== null) {
+      keyEl.innerHTML = `<span>${escapeHtml(labelText)}</span><span class="kb-pct">${Math.round(summary.rate * 100)}%</span>`;
+    } else {
+      keyEl.textContent = labelText;
+    }
+    keyEl.title =
+      summary.total > 0
+        ? `${k.label}: ${Math.round(summary.rate * 100)}% (${summary.correct}✓ / ${summary.wrong}✗) — ${summary.tierLabel}`
+        : `${k.label}: ${k.expectedFingers.map((id) => FINGERS[id].label).join(' or ')}`;
+  }
+
+  if (state.selectedKeyCode) {
+    renderKeyInspector(state.selectedKeyCode);
+  }
+}
+
+// On-screen keyboard & legend
+function buildKeyboardUI() {
   els.onscreenKeyboard.innerHTML = '';
   state.keyEls.clear();
 
@@ -1201,13 +1592,25 @@ function buildKeyboardUI() {
       keyEl.className = `kb-key${code === 'Space' ? ' space' : ''}`;
       keyEl.style.setProperty('--finger-color', FINGERS[k.expectedFingers[0]].color);
       keyEl.textContent = k.label === 'Space' ? 'SPACE' : k.label;
-      keyEl.title = `${k.label}: ${k.expectedFingers.map((id) => FINGERS[id].label).join(' or ')}`;
+      keyEl.dataset.code = code;
+      if (keyEl.addEventListener) {
+        keyEl.addEventListener('mouseenter', () => {
+          if (!state.selectedKeyCode) renderKeyInspector(code);
+        });
+        keyEl.addEventListener('click', () => {
+          state.selectedKeyCode = state.selectedKeyCode === code ? null : code;
+          renderKeyboardHeatmap();
+          renderKeyInspector(code);
+        });
+      }
       rowEl.appendChild(keyEl);
       state.keyEls.set(code, keyEl);
     }
 
     els.onscreenKeyboard.appendChild(rowEl);
   });
+
+  renderKeyboardHeatmap();
 }
 
 function flashKey(code, cls) {
@@ -1223,7 +1626,7 @@ function highlightTargetKey() {
   for (const el of state.keyEls.values()) {
     el.classList.remove('target');
   }
-  if (state.mode === 'sandbox' || state.cursor >= state.targetText.length) return;
+  if (state.mode === 'sandbox' || state.mode === 'ime' || state.cursor >= state.targetText.length) return;
   const ch = state.targetText[state.cursor].toLowerCase();
   const code = CHAR_TO_CODE[ch];
   const el = code ? state.keyEls.get(code) : null;
@@ -1307,14 +1710,30 @@ function setMode(modeId, customPrompt = null) {
   state.fingerEvaluated = 0;
   state.fingerCorrect = 0;
 
-  if (modeId === 'sandbox') {
+  if (modeId === 'sandbox' || modeId === 'ime') {
     state.targetText = '';
+  } else if (modeId === 'articles') {
+    if (state.recommendedArticles.length === 0 && state.articles.length > 0) {
+      refreshArticleRecommendations(true);
+    }
+    const a = getSelectedArticle();
+    state.targetText = a
+      ? a.text
+      : 'Open-source article library is loading. You can also click + Wikipedia or + Paste.';
   } else if (modeId === 'anchor') {
     state.targetText = getCurrentAnchorDrill().prompt;
   } else if (customPrompt) {
     state.targetText = customPrompt;
   } else {
     state.targetText = mode.prompts[state.promptIdx % mode.prompts.length];
+  }
+
+  if (els.articleBar) els.articleBar.hidden = modeId !== 'articles';
+  if (els.imePanel) els.imePanel.hidden = modeId !== 'ime';
+  if (modeId === 'articles') renderArticleMeta();
+  if (modeId === 'ime') {
+    updateImeSummary();
+    if (els.imeInput?.focus) els.imeInput.focus();
   }
 
   updateAnchorStatusBadge();
@@ -1324,9 +1743,12 @@ function setMode(modeId, customPrompt = null) {
 }
 
 function renderPrompt() {
-  if (state.mode === 'sandbox') {
+  if (state.mode === 'sandbox' || state.mode === 'ime') {
     if (state.results.length === 0) {
-      els.promptText.innerHTML = '<span class="muted">Type any letters, numbers, or Space…</span>';
+      els.promptText.innerHTML =
+        state.mode === 'ime'
+          ? '<span class="muted">Physical keystroke grades will appear here as you type Chinese above…</span>'
+          : '<span class="muted">Type any letters, numbers, or Space…</span>';
       return;
     }
     const tail = state.results.slice(-48);
@@ -1584,6 +2006,10 @@ function handleKeyDown(ev) {
 
   // Close modal or cancel calibration with Escape
   if (ev.key === 'Escape') {
+    if (els.pasteArticleModal && !els.pasteArticleModal.hidden) {
+      els.pasteArticleModal.hidden = true;
+      return;
+    }
     if (!els.ipadModal.hidden) {
       closeModal();
       return;
@@ -1597,17 +2023,21 @@ function handleKeyDown(ev) {
   // Ignore shortcuts or when modal/form control is focused
   if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
   if (!els.ipadModal.hidden) return;
+  if (els.pasteArticleModal && !els.pasteArticleModal.hidden) return;
+
+  const isImeCapture = state.mode === 'ime' && ev.target === els.imeInput;
   const tag = ev.target?.tagName;
   const inputType = ev.target?.type;
   if (
-    tag === 'SELECT' ||
-    tag === 'TEXTAREA' ||
-    (tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(inputType))
+    !isImeCapture &&
+    (tag === 'SELECT' ||
+      tag === 'TEXTAREA' ||
+      (tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(inputType)))
   ) {
     return;
   }
 
-  if (ev.code === 'Space' || ev.code === 'Slash') {
+  if (!isImeCapture && (ev.code === 'Space' || ev.code === 'Slash')) {
     ev.preventDefault();
   }
 
@@ -1660,6 +2090,7 @@ function handleKeyDown(ev) {
   }
 
   if (ev.key === 'Backspace') {
+    if (isImeCapture) return; // let native OS IME handle Backspace inside textarea
     ev.preventDefault();
     if (state.mode === 'sandbox') {
       const removed = state.results.pop();
@@ -1683,7 +2114,7 @@ function handleKeyDown(ev) {
   const keyInfo = KEYS[ev.code];
   if (!keyInfo) return;
   if (state.calibMode) return;
-  if (state.mode !== 'sandbox' && state.cursor >= state.targetText.length) return;
+  if (state.mode !== 'sandbox' && state.mode !== 'ime' && state.cursor >= state.targetText.length) return;
 
   // In Anchor Drill mode, ignore the anchor key itself so holding it doesn't count as a typo
   if (state.mode === 'anchor') {
@@ -1765,7 +2196,7 @@ function handleKeyDown(ev) {
     commitEvaluation(job, { status: 'unknown', reason: 'Camera off' });
   };
 
-  if (state.mode === 'sandbox') {
+  if (state.mode === 'sandbox' || state.mode === 'ime') {
     state.totalTyped += 1;
     state.correctKeys += 1;
     const item = { char: keyChar, cls: 'unknown' };
@@ -2177,6 +2608,171 @@ function init() {
   els.ipadModal.addEventListener('click', (ev) => {
     if (ev.target === els.ipadModal) closeModal();
   });
+
+  // Keyboard Heatmap / Finger Zones toggle & stats buttons
+  if (els.kbViewHeatmap) {
+    els.kbViewHeatmap.addEventListener('click', () => {
+      state.kbView = 'heatmap';
+      renderKeyboardHeatmap();
+      els.kbViewHeatmap.blur();
+    });
+  }
+  if (els.kbViewZones) {
+    els.kbViewZones.addEventListener('click', () => {
+      state.kbView = 'zones';
+      renderKeyboardHeatmap();
+      els.kbViewZones.blur();
+    });
+  }
+  if (els.exportStatsBtn) {
+    els.exportStatsBtn.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(state.lifetimeStats, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fingersense-stats-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      els.exportStatsBtn.blur();
+    });
+  }
+  if (els.resetStatsBtn) {
+    els.resetStatsBtn.addEventListener('click', () => {
+      resetLifetimeStats();
+      els.resetStatsBtn.blur();
+    });
+  }
+
+  // Open-source article recommender & custom article controls
+  populateFocusSelect();
+  if (els.articleFocusSelect) {
+    els.articleFocusSelect.addEventListener('change', () => {
+      state.articleFocus = els.articleFocusSelect.value;
+      refreshArticleRecommendations(true);
+      if (state.mode === 'articles') setMode('articles');
+      els.articleFocusSelect.blur();
+    });
+  }
+  if (els.articleSelect) {
+    els.articleSelect.addEventListener('change', () => {
+      state.selectedArticleId = els.articleSelect.value;
+      if (state.mode === 'articles') setMode('articles');
+      els.articleSelect.blur();
+    });
+  }
+  if (els.nextArticleBtn) {
+    els.nextArticleBtn.addEventListener('click', () => {
+      if (state.recommendedArticles.length > 0) {
+        const curIdx = state.recommendedArticles.findIndex((a) => a.id === state.selectedArticleId);
+        const next = state.recommendedArticles[(curIdx + 1) % state.recommendedArticles.length];
+        state.selectedArticleId = next.id;
+        if (els.articleSelect) els.articleSelect.value = next.id;
+        setMode('articles');
+      }
+      els.nextArticleBtn.blur();
+    });
+  }
+  if (els.fetchWikiBtn) {
+    els.fetchWikiBtn.addEventListener('click', async () => {
+      els.fetchWikiBtn.disabled = true;
+      els.fetchWikiBtn.textContent = 'Loading…';
+      try {
+        const res = await fetch('https://en.wikipedia.org/api/rest_v1/page/random/summary');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const added = addCustomArticle(
+          data.title || 'Wikipedia Summary',
+          data.extract || '',
+          'Wikipedia (CC BY-SA 4.0)',
+          'CC BY-SA 4.0'
+        );
+        if (!added && els.articleMeta) {
+          els.articleMeta.textContent = 'Fetched summary was too short — try clicking + Wikipedia again.';
+        }
+      } catch (err) {
+        if (els.articleMeta) {
+          els.articleMeta.textContent = `Could not fetch Wikipedia (${err?.message || 'offline'}). Use the built-in library or + Paste.`;
+        }
+      } finally {
+        els.fetchWikiBtn.disabled = false;
+        els.fetchWikiBtn.textContent = '+ Wikipedia';
+        els.fetchWikiBtn.blur();
+      }
+    });
+  }
+  const closePasteModal = () => {
+    if (els.pasteArticleModal) els.pasteArticleModal.hidden = true;
+  };
+  if (els.openPasteArticleBtn && els.pasteArticleModal) {
+    els.openPasteArticleBtn.addEventListener('click', () => {
+      els.pasteArticleModal.hidden = false;
+      els.pasteArticleTitle?.focus?.();
+      els.openPasteArticleBtn.blur();
+    });
+  }
+  els.closePasteModalBtn?.addEventListener('click', closePasteModal);
+  els.cancelPasteModalBtn?.addEventListener('click', closePasteModal);
+  els.pasteArticleModal?.addEventListener('click', (ev) => {
+    if (ev.target === els.pasteArticleModal) closePasteModal();
+  });
+  if (els.savePasteArticleBtn) {
+    els.savePasteArticleBtn.addEventListener('click', () => {
+      const added = addCustomArticle(
+        els.pasteArticleTitle?.value || 'Custom Article',
+        els.pasteArticleBody?.value || ''
+      );
+      if (added) {
+        if (els.pasteArticleTitle) els.pasteArticleTitle.value = '';
+        if (els.pasteArticleBody) els.pasteArticleBody.value = '';
+        closePasteModal();
+      }
+    });
+  }
+
+  // Chinese / IME composition badge & clear
+  if (els.imeInput) {
+    els.imeInput.addEventListener('compositionstart', () => {
+      state.imeComposing = true;
+      if (els.imeStatusBadge) {
+        els.imeStatusBadge.dataset.composing = 'true';
+        els.imeStatusBadge.textContent = 'Composing…';
+      }
+    });
+    els.imeInput.addEventListener('compositionend', () => {
+      state.imeComposing = false;
+      if (els.imeStatusBadge) {
+        els.imeStatusBadge.dataset.composing = 'false';
+        els.imeStatusBadge.textContent = 'IME Ready';
+      }
+    });
+  }
+  if (els.clearImeBtn && els.imeInput) {
+    els.clearImeBtn.addEventListener('click', () => {
+      els.imeInput.value = '';
+      if (state.mode === 'ime') {
+        state.results = [];
+        renderPrompt();
+      }
+      els.imeInput.focus();
+    });
+  }
+
+  // Support ?embed=1 and ?mode=ime|articles|... for Improve Training V2 Project integration
+  if (typeof window !== 'undefined' && typeof URLSearchParams === 'function') {
+    const params = new URLSearchParams(window.location?.search || '');
+    if (params.get('embed') === '1' && document.body?.classList) {
+      document.body.classList.add('embed-mode');
+    }
+    const reqMode = params.get('mode');
+    if (reqMode && PRACTICE_MODES[reqMode]) {
+      setMode(reqMode);
+    }
+  }
+
+  syncStatsFromServer();
+  loadArticlesLibrary();
 
   window.addEventListener('keydown', handleKeyDown);
   window.addEventListener('keyup', handleKeyUp);

@@ -248,6 +248,18 @@ export const ANCHOR_DRILLS = [
 ];
 
 export const PRACTICE_MODES = {
+  articles: {
+    id: 'articles',
+    label: 'Articles',
+    description: 'Open-source passages ranked automatically by your weakest finger keys.',
+    prompts: [],
+  },
+  ime: {
+    id: 'ime',
+    label: 'Chinese / IME',
+    description: 'Type with your Chinese IME (Cangjie / Pinyin / Zhuyin) — physical keys are tracked into your heatmap.',
+    prompts: [],
+  },
   sandbox: {
     id: 'sandbox',
     label: 'Free Typing',

@@ -1216,3 +1216,316 @@ code {
   border-left: 3px solid #f87171;
   padding-left: 6px;
 }
+
+/* Embed mode for Improve Training V2 Project */
+body.embed-mode .topbar {
+  display: none;
+}
+
+body.embed-mode .app-shell {
+  padding: 8px 10px 14px;
+}
+
+/* Article picker & recommender */
+.article-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.06);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.article-bar[hidden] {
+  display: none;
+}
+
+.article-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.article-controls select {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  outline: none;
+  max-width: 100%;
+}
+
+#articleFocusSelect {
+  min-width: 148px;
+}
+
+#articleSelect {
+  flex: 1;
+  min-width: 180px;
+}
+
+.article-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.article-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 0.71rem;
+  font-weight: 600;
+}
+
+/* Chinese / IME Panel */
+.ime-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ime-panel[hidden] {
+  display: none;
+}
+
+.ime-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ime-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ime-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+}
+
+.ime-badge[data-composing='true'] {
+  border-color: rgba(251, 191, 36, 0.75);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+#imeInput {
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text);
+  padding: 10px 12px;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  outline: none;
+}
+
+#imeInput:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.ime-session-summary {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+/* Keyboard Accuracy Heatmap Toolbar & Key States */
+.kb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb-view-toggle {
+  display: inline-flex;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.kb-view-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-view-btn.active {
+  background: rgba(14, 165, 233, 0.26);
+  color: #f0f9ff;
+}
+
+.heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.heat-legend[hidden] {
+  display: none;
+}
+
+.heat-dot-good { background: #22c55e; }
+.heat-dot-little { background: #eab308; }
+.heat-dot-bad { background: #ef4444; }
+
+.kb-stats-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.kb-key {
+  cursor: pointer;
+}
+
+.kb-key .kb-pct {
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.92;
+  margin-top: 1px;
+  font-family: system-ui, sans-serif;
+}
+
+.kb-key.heat-good {
+  background: rgba(34, 197, 94, 0.28);
+  border-color: rgba(74, 222, 128, 0.78);
+  color: #f0fdf4;
+}
+
+.kb-key.heat-little {
+  background: rgba(234, 179, 8, 0.3);
+  border-color: rgba(250, 204, 21, 0.85);
+  color: #fefce8;
+}
+
+.kb-key.heat-bad {
+  background: rgba(239, 68, 68, 0.34);
+  border-color: rgba(248, 113, 113, 0.92);
+  color: #fef2f2;
+}
+
+.kb-key.heat-nodata {
+  background: var(--bg-card);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+.kb-key.selected-key {
+  outline: 2px solid #f8fafc;
+  outline-offset: 1px;
+}
+
+.finger-chip.tier-good {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(34, 197, 94, 0.16);
+  color: #bbf7d0;
+}
+
+.finger-chip.tier-little {
+  border-color: rgba(250, 204, 21, 0.7);
+  background: rgba(234, 179, 8, 0.16);
+  color: #fef08a;
+}
+
+.finger-chip.tier-bad {
+  border-color: rgba(248, 113, 113, 0.75);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.key-inspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  min-height: 36px;
+}
+
+.inspector-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  margin-left: 6px;
+}
+
+.inspector-badge.good { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+.inspector-badge.little { background: rgba(234, 179, 8, 0.22); color: #fde047; }
+.inspector-badge.bad { background: rgba(239, 68, 68, 0.24); color: #fca5a5; }
+.inspector-badge.nodata { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.modal-field label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.modal-field input,
+.modal-field textarea {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.88rem;
+  outline: none;
+  font-family: inherit;
+}
+
+.modal-field input:focus,
+.modal-field textarea:focus {
+  border-color: var(--accent);
+}

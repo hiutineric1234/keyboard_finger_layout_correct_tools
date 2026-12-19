@@ -49,19 +49,55 @@ Click **`Auto-Fit Hands (ASDF JKL;)`**, rest your fingers on the home row (`F` &
 
 ---
 
+## New Features (V2 Ready)
+
+### 1. Accuracy Heatmap Keyboard (Green / Yellow / Red)
+- Persistent per-key and per-finger accuracy tracking stored in `localStorage` **and** synced to `user-stats.json` (gitignored) via `GET/POST/DELETE /api/stats`.
+- Toggle **`Accuracy Heatmap`** vs **`Finger Zones`** directly above the on-screen keyboard:
+  - **Green (`Good`):** `≥ 85%` verified correct finger
+  - **Yellow (`Little mistake`):** `60–84%`
+  - **Red (`Very wrong`):** `< 60%`
+- Hover or click any keycap to inspect exact counts, the most common wrong finger used, and jump straight to **`Train "<Key>" Articles`**.
+- **Unverified / low-confidence frames never pollute accuracy stats.**
+
+### 2. Open-Source Article Library & Weak-Key Recommender
+- Includes **30 curated Public Domain (Project Gutenberg) & CC0 English passages** in [data/articles.json](data/articles.json), with strong coverage across tricky keys (`C`, `P`, `B`, `Q`, `Z`, `Y`, `V`, `K`, `X`, `J`, `W`, `G`, `M`, `N`).
+- **`Auto: My Weak Keys`** ranks articles using weighted character frequency density (`Σ score × density(char)`). For example, if you frequently hit **`C`** with the wrong finger, C-dense articles automatically move to the top.
+- Filter manually by any single key (**`Focus: A`–`Z`**), fetch random summaries via **`+ Wikipedia`** (CC BY-SA 4.0), or paste any custom article via **`+ Paste`**.
+
+### 3. Chinese / IME Mode & `"Improve Training V2 Project"` Integration
+Switch to the **`Chinese / IME`** tab to type with your native OS Chinese IME (Cangjie, Pinyin, Zhuyin, etc.). Physical `KeyboardEvent.code` keystrokes are graded live with the camera + timing engine and tagged with `sessionType: "zh"` alongside English (`"en"`) stats — **no hardcoded Chinese articles**, ready for your personalized learning tool.
+
+**Three integration options for `"Improve Training V2 Project"`:**
+1. **REST API (CORS enabled on localhost):**
+   - `GET http://localhost:8765/api/stats` — read full persistent per-key stats (`{ version, updatedAt, byKey }`).
+   - `POST http://localhost:8765/api/stats` — update stats.
+   - `DELETE http://localhost:8765/api/stats` — reset stats.
+2. **Iframe Embed Mode:**
+   - Embed `http://localhost:8765/?embed=1&mode=ime` (hides top header and opens directly in Chinese/IME capture mode).
+   - Listen for `window.addEventListener('message', e => ...)` with `{ type: 'fingersense:keypress', data }`, or request full stats via `iframe.contentWindow.postMessage({ type: 'fingersense:get-stats' }, '*')`.
+3. **In-Page JavaScript Bridge (`window.FingerSenseBridge`):**
+   - `getStats()`, `resetStats()`, `getMode()`, `subscribe(fn)`, `exportJSON()`.
+
+---
+
 ## Architecture & File Map
 
 | File | Responsibility |
 | --- | --- |
-| [index.html](index.html) | App layout, camera/calibration panel, typing trainer, dual-signal feedback banner, anchor drill bar, habits tracker, and iPad setup modal. |
-| [styles.css](styles.css) | Dark-mode UI styling, responsive 2-column workspace, keycap legend colors, and calibration overlays. |
-| [app.js](app.js) | Main controller: camera loop, canvas overlays, calibration wizards, direct grid manipulation, typing modes, sensor fusion UI, and `localStorage` persistence. |
-| [hand-tracker.js](hand-tracker.js) | MediaPipe loader (GPU→CPU fallback), oriented canvas, unique video-frame processing, hand identity tracking, and a bounded four-second tracking cache. |
+| [index.html](index.html) | App layout, camera/calibration panel, typing trainer, article picker, Chinese/IME panel, accuracy heatmap keyboard, modals. |
+| [styles.css](styles.css) | Dark-mode UI styling, responsive 2-column workspace, heatmap tiers (green/yellow/red), embed mode, and calibration overlays. |
+| [app.js](app.js) | Main controller: camera loop, canvas overlays, calibration wizards, typing modes, stats sync, article recommendations, IME capture, and bridge wiring. |
+| [stats-store.js](stats-store.js) | Pure per-key & per-finger accuracy store (`classifyAccuracy`, `recordKeyResult`, `computeFingerStats`, `getWeakKeys`, `mergeStats`). |
+| [article-matcher.js](article-matcher.js) | Pure text cleaner, character-frequency analyzer, and weak-key article recommender. |
+| [fingersense-bridge.js](fingersense-bridge.js) | `window.FingerSenseBridge` & iframe `postMessage` SDK for `"Improve Training V2 Project"`. |
+| [data/articles.json](data/articles.json) | 30 curated Public Domain (Project Gutenberg) & CC0 English practice passages. |
+| [hand-tracker.js](hand-tracker.js) | MediaPipe loader (GPU→CPU fallback), oriented canvas, unique video-frame processing, hand identity tracking, and bounded 4-second tracking cache. |
 | [camera-diagnostics.js](camera-diagnostics.js) | Pure setup hints from hand visibility, calibration, tracking rate, and frame age. |
-| [homography.js](homography.js) | Pure 2D planar homography solver (`computeHomography`, `invert3x3`, `applyHomography`), square-keycap builder (`buildSquareCornersFromQP`), pixel-space transforms (`transformCorners`), and home-row auto-fitter (`fitCornersFromHomeRow`). |
-| [keyboard-map.js](keyboard-map.js) | 10-finger metadata, physical ANSI QWERTY coordinates, calibration anchors, practice drills (`PRACTICE_MODES`, `ANCHOR_DRILLS`), and pure `evaluateFingerMatch`. |
-| [timing-analyzer.js](timing-analyzer.js) | Pure `TimingAnalyzer` class (overlap warnings, Shift rule, adaptive median IKI baseline, slow-hop & fast-same-finger alerts, bigram delay tracker) and `fusePredictions`. |
-| [server.mjs](server.mjs) | Zero-dependency static HTTP server on port `8765` (with automatic port fallback) plus `POST /api/log` and `POST /api/log/clear` writing `session-log.jsonl`. |
+| [homography.js](homography.js) | Pure 2D planar homography solver, square-keycap builder, pixel-space transforms, and home-row auto-fitter. |
+| [keyboard-map.js](keyboard-map.js) | 10-finger metadata, physical ANSI QWERTY coordinates, calibration anchors, practice modes, and pure `evaluateFingerMatch`. |
+| [timing-analyzer.js](timing-analyzer.js) | Pure `TimingAnalyzer` class (overlap warnings, Shift rule, adaptive median IKI baseline, slow-hop alerts) and `fusePredictions`. |
+| [server.mjs](server.mjs) | Zero-dependency HTTP server on port `8765` with CORS-enabled `/api/stats`, `/api/log`, and `/api/log/clear`. |
 
 ---
 
