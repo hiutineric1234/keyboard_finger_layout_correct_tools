@@ -137,6 +137,7 @@ const state = {
   promptIdx: 0,
   targetText: '',
   cursor: 0,
+  currentCharErrored: false,
   results: [], // per-char in prompt mode OR tape items in sandbox
   startTime: null,
 
@@ -1004,6 +1005,7 @@ function setMode(modeId, customPrompt = null) {
     : mode.description;
 
   state.cursor = 0;
+  state.currentCharErrored = false;
   state.results = [];
   state.startTime = null;
   state.totalTyped = 0;
@@ -1053,7 +1055,7 @@ function renderPrompt() {
         return `<span class="ch ${res}">${display}</span>`;
       }
       if (idx === state.cursor) {
-        return `<span class="ch current">${display}</span>`;
+        return `<span class="ch current${state.currentCharErrored ? ' current-err' : ''}">${display}</span>`;
       }
       return `<span class="ch">${display}</span>`;
     })
@@ -1270,9 +1272,21 @@ function handleKeyDown(ev) {
     return;
   }
 
-  if (ev.key === 'Backspace' && state.mode === 'sandbox') {
-    state.results.pop();
+  if (ev.key === 'Backspace') {
+    if (state.mode === 'sandbox') {
+      state.results.pop();
+      renderPrompt();
+      return;
+    }
+    if (state.currentCharErrored) {
+      state.currentCharErrored = false;
+    } else if (state.cursor > 0) {
+      state.cursor -= 1;
+      delete state.results[state.cursor];
+      state.currentCharErrored = false;
+    }
     renderPrompt();
+    highlightTargetKey();
     return;
   }
 
@@ -1389,20 +1403,43 @@ function handleKeyDown(ev) {
 
     if (isRightKey) {
       state.correctKeys += 1;
+      state.currentCharErrored = false;
       applyFusedStyle();
       state.results[state.cursor] = promptClass;
       state.cursor += 1;
+    } else if (keyChar === ' ' && expectedChar !== ' ') {
+      // Space mid-word: skip only the rest of this word and stay aligned to the next word
+      const nextSpace = state.targetText.indexOf(' ', state.cursor);
+      const endOfWord = nextSpace === -1 ? state.targetText.length : nextSpace;
+      for (let i = state.cursor; i < endOfWord; i++) {
+        state.results[i] = 'err';
+      }
+      if (nextSpace !== -1) {
+        state.results[nextSpace] = 'unknown';
+        state.cursor = nextSpace + 1;
+      } else {
+        state.cursor = state.targetText.length;
+      }
+      state.currentCharErrored = false;
+      bannerStatus = 'key-error';
+      bannerTitle = 'Skipped rest of word — aligned to next word';
+      bannerMeta =
+        cameraPred.status !== 'unknown'
+          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf).`
+          : timingPred?.message || 'Keep typing from the next word.';
+      bannerBadge = 'Next word';
+      flashKey(ev.code, 'flash-err');
     } else {
+      // Wrong key: stay on the current character so the rest of the sentence never shifts out of sync
+      state.currentCharErrored = true;
       bannerStatus = 'key-error';
       bannerTitle = `Wrong key: pressed "${keyInfo.label}", expected "${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()}"`;
       bannerMeta =
         cameraPred.status !== 'unknown'
-          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf).`
-          : timingPred?.message || 'Keep eyes on the target key indicator.';
+          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf). Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} to continue.`
+          : timingPred?.message || `Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} (or Space to jump to the next word).`;
       bannerBadge = 'Key miss';
       flashKey(ev.code, 'flash-err');
-      state.results[state.cursor] = 'err';
-      state.cursor += 1;
     }
 
     if (state.cursor >= state.targetText.length) {

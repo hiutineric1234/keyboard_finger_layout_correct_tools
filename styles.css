@@ -766,6 +766,12 @@ code {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+.ch.current-err {
+  background: rgba(248, 113, 113, 0.3);
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 var(--err);
+}
+
 .ch.ok {
   color: var(--ok);
 }
