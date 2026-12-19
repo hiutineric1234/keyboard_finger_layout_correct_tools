@@ -36,6 +36,7 @@ import {
   cleanExternalText,
   groupPromptWordIndices,
   indexArticles,
+  isCleanEnglishProse,
   parseDoajSearchResults,
   parseWikipediaSearchPages,
   recommendArticles,
@@ -1483,7 +1484,10 @@ function loadCustomArticles() {
     const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_ARTICLES);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (a) => a && (!String(a.id || '').startsWith('doaj-') || isCleanEnglishProse(a.text))
+    );
   } catch {
     return [];
   }

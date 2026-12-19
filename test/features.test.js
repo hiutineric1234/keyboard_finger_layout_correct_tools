@@ -19,6 +19,7 @@ import {
   cleanExternalText,
   groupPromptWordIndices,
   indexArticles,
+  isCleanEnglishProse,
   parseDoajSearchResults,
   parseWikipediaSearchPages,
   recommendArticles,
@@ -98,6 +99,9 @@ test('built-in open-source article library is valid and recommends high-C articl
     assert.ok(!ids.has(a.id), `Duplicate article id: ${a.id}`);
     ids.add(a.id);
     assert.ok(!/\d/.test(a.text), `Article ${a.id} should not contain digits`);
+    if (String(a.id).startsWith('doaj-')) {
+      assert.ok(isCleanEnglishProse(a.text), `DOAJ article ${a.id} (${a.author}) is not clean English prose`);
+    }
   }
 
   const indexed = indexArticles(raw);
@@ -116,6 +120,7 @@ test('cleanExternalText normalizes smart punctuation, strips digits and unsuppor
   const messy = '“Hello,” — she said…  café! (test) 123\u00A0world';
   const cleaned = cleanExternalText(messy, 200);
   assert.equal(cleaned, 'Hello, she said... cafe test world');
+  assert.equal(cleanExternalText('large-scale thin-film study', 200), 'large scale thin film study');
   assert.equal(analyzeArticleText('ccc aaa').density.c, 0.5);
 });
 
@@ -353,6 +358,14 @@ test('parseDoajSearchResults filters language, strips HTML/URLs/digits, and reje
           title: 'Matrix Proofs',
           journal: { title: 'Pure Algebra', language: ['EN'] },
           abstract: 'x=1+2+3+4+5+6+7+8+9=45; y=10*20*30; z=11+22+33+44; f(x)=x^2+2x+1; g(y)=3y^3-4y+5; h(z)=7z+8; alpha=0.123456; beta=9.876543.',
+        },
+      },
+      {
+        id: 'polish-bilingual',
+        bibjson: {
+          title: 'Wadliwa pozycja jezyka w realizacjach fonemu',
+          journal: { title: 'Logopedia', language: ['PL', 'EN'] },
+          abstract: 'W pracy podjeto zagadnienia ukladania jezyka w realizacjach fonemu samogloskowego oraz spolgloskowych, w ktorych realizacje wpisany jest taki uklad jezyka. Omowiono wyniki wspolczesnych badan logopedycznych nad wybranymi uwarunkowaniami wadliwych realizacji.',
         },
       },
     ],

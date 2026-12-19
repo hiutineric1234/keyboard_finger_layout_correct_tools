@@ -50,6 +50,63 @@ const LETTER_TOPIC_QUERIES = {
   z: ['zephyr meteorology', 'bronze sculpture', 'horizon astronomy'],
 };
 
+const ENGLISH_FUNCTION_WORDS = new Set([
+  'the', 'and', 'of', 'to', 'in', 'is', 'for', 'that', 'with', 'as', 'are', 'on', 'by', 'this',
+  'from', 'be', 'an', 'or', 'which', 'have', 'was', 'were', 'at', 'we', 'our', 'their', 'its',
+  'these', 'those', 'can', 'been', 'has', 'not', 'but', 'more', 'into', 'between', 'through',
+  'using', 'while', 'when', 'where', 'also', 'such', 'than', 'about', 'over', 'under', 'after',
+  'before', 'each', 'every', 'both', 'during', 'within', 'across', 'among', 'however', 'although',
+  'because', 'results', 'study', 'method', 'methods', 'analysis', 'data', 'model', 'system',
+  'based', 'show', 'shows', 'showed', 'found', 'used', 'paper', 'research',
+]);
+
+const NON_ENGLISH_MARKERS = new Set([
+  'el', 'la', 'los', 'las', 'del', 'que', 'por', 'para', 'con', 'una', 'uno', 'como', 'pero',
+  'entre', 'sobre', 'este', 'esta', 'estos', 'estas', 'son', 'fue', 'ser', 'dos', 'das', 'nao',
+  'sao', 'uma', 'pelo', 'pela', 'com', 'aos', 'resumo', 'resumen', 'estudio', 'estudo', 'pesquisa',
+  'trabalho', 'investigacion', 'objetivos', 'metodologia', 'resultados', 'conclusiones', 'les',
+  'des', 'une', 'dans', 'pour', 'avec', 'sur', 'par', 'est', 'sont', 'cette', 'aux', 'nous',
+  'vous', 'qui', 'mais', 'comme', 'etude', 'recherche', 'der', 'die', 'und', 'ist', 'mit', 'von',
+  'fur', 'auf', 'den', 'dem', 'ein', 'eine', 'einer', 'einem', 'sich', 'wird', 'werden', 'sind',
+  'nicht', 'auch', 'durch', 'bei', 'nach', 'zusammenfassung', 'nie', 'sie', 'jest', 'oraz',
+  'przez', 'dla', 'jako', 'lub', 'nad', 'pod', 'przy', 'pracy', 'badan', 'podjeto', 'wyniki',
+  'abstrakt', 'yang', 'dan', 'di', 'ini', 'dari', 'untuk', 'dengan', 'pada', 'dalam', 'adalah',
+  'merupakan', 'sebagai', 'oleh', 'terhadap', 'penelitian', 'metode', 'hasil', 'che', 'della',
+  'delle', 'degli', 'nel', 'nella', 'sono', 'anche', 'van', 'het', 'een', 'voor', 'zijn', 'wordt',
+  'naar', 'bir', 've', 'bu', 'icin', 'ile',
+]);
+
+function nonAsciiLetterRatio(raw) {
+  const s = String(raw || '');
+  const nonAscii = (s.match(/[\u00C0-\u024F\u0400-\u1FFF]/g) || []).length;
+  const ascii = (s.match(/[A-Za-z]/g) || []).length;
+  const total = nonAscii + ascii;
+  return total === 0 ? 1 : nonAscii / total;
+}
+
+/**
+ * Heuristic detector for genuine English prose — blocks bilingual DOAJ journals
+ * whose metadata lists `EN` even when the abstract is Polish, Spanish, etc.
+ */
+export function isCleanEnglishProse(text) {
+  const raw = String(text || '');
+  if (!raw || nonAsciiLetterRatio(raw) > 0.04) return false;
+  const words = raw.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (words.length < 25) return false;
+  let enHits = 0;
+  let nonEnHits = 0;
+  for (const w of words) {
+    if (ENGLISH_FUNCTION_WORDS.has(w)) enHits += 1;
+    if (NON_ENGLISH_MARKERS.has(w)) nonEnHits += 1;
+  }
+  return (
+    enHits >= 8 &&
+    enHits / words.length >= 0.16 &&
+    nonEnHits <= 2 &&
+    nonEnHits / words.length < 0.03
+  );
+}
+
 /**
  * Normalize smart quotes, dashes, and unsupported Unicode symbols into clean,
  * typeable ASCII prose capped at `maxChars`.
@@ -61,13 +118,15 @@ export function cleanExternalText(raw, maxChars = 500) {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
     .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
-    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/[\u2013\u2014\u2212-]+/g, ' ')
     .replace(/\u2026/g, '...')
     .replace(/\u00A0/g, ' ')
     // Keep only printable ASCII letters and punctuation (no numbers)
-    .replace(/[^A-Za-z .,;:'"!?()-]/g, ' ')
-    // Keep characters cleanly typeable on our trainer layout (letters, digits, space, , . ; /)
-    .replace(/["'!?()-]/g, '')
+    .replace(/[^A-Za-z .,;:'"!?()]/g, ' ')
+    // Keep characters cleanly typeable on our trainer layout (letters, space, , . ; /)
+    .replace(/["'!?()]/g, '')
+    .replace(/\s+([,;])/g, '$1')
+    .replace(/([,;])\s*[,;]+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -337,27 +396,32 @@ export function parseDoajSearchResults(apiJson, { maxChars = 650, minChars = 160
       if (!hasEnglish) continue;
     }
 
+    const rawTitle = String(b.title || 'DOAJ Open Access Article')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    if (nonAsciiLetterRatio(rawTitle) > 0.08) continue;
+
     const rawAbstract = typeof b.abstract === 'string' ? b.abstract : '';
     if (!rawAbstract) continue;
 
     const stripped = rawAbstract
       .replace(/<[^>]+>/g, ' ')
-      .replace(/\bhttps?:\/\/\S+/gi, ' ');
+      .replace(/\bhttps?:\/\/\S+/gi, ' ')
+      .replace(/^\s*(?:abstract|background|summary)\s*[:.-]?\s*/i, '');
+    if (nonAsciiLetterRatio(stripped) > 0.04) continue;
+
     const nonWs = stripped.replace(/\s+/g, '');
     const letters = nonWs.replace(/[^A-Za-z]/g, '');
     if (nonWs.length === 0 || letters.length / nonWs.length < 0.72) continue;
 
     const cleaned = cleanExternalText(stripped, maxChars);
     if (cleaned.length < minChars) continue;
-    const words = cleaned.split(/\s+/).filter(Boolean);
-    if (words.length < 25) continue;
+    if (/\bDepartment of\b/i.test(cleaned.slice(0, 140))) continue;
+    if (!isCleanEnglishProse(cleaned)) continue;
 
     results.push({
       id: `doaj-${item.id || Date.now()}`,
-      title: String(b.title || 'DOAJ Open Access Article')
-        .replace(/<[^>]+>/g, '')
-        .trim()
-        .slice(0, 80),
+      title: rawTitle.slice(0, 80),
       author: String(b.journal?.title || b.author?.[0]?.name || 'DOAJ Open Access')
         .trim()
         .slice(0, 70),
