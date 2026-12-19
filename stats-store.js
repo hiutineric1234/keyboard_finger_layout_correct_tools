@@ -295,6 +295,104 @@ export function getWeakKeys(stats, { minSamples = 1, limit = 8 } = {}) {
 }
 
 /**
+ * Default two-factor weights for personalized article recommendations:
+ * error-prone keys are the primary driver (75%), low-sample keys secondary (25%).
+ */
+export const RECOMMENDATION_WEIGHTS = {
+  errorWeight: 0.75,
+  sampleWeight: 0.25,
+  targetSamples: 12,
+};
+
+/**
+ * Rank English letter keys (A–Z) for personalized article recommendation.
+ * Combines primary error severity (errorWeight = 0.75) with secondary
+ * sample-size deficit (sampleWeight = 0.25) so weak keys drive selection
+ * while untested/rare keys still get enough practice data.
+ */
+export function getRecommendedKeyTargets(
+  stats,
+  {
+    mode = 'auto',
+    limit = 8,
+    errorWeight = RECOMMENDATION_WEIGHTS.errorWeight,
+    sampleWeight = RECOMMENDATION_WEIGHTS.sampleWeight,
+    targetSamples = RECOMMENDATION_WEIGHTS.targetSamples,
+    includeUntestedWhenEmpty = false,
+  } = {}
+) {
+  const byKey = stats?.byKey || {};
+  let totalAllSamples = 0;
+  for (const [code, key] of Object.entries(KEYS)) {
+    if (!/^[a-z]$/.test(key.char)) continue;
+    const entry = normalizeEntry(byKey[code]);
+    totalAllSamples += entry.correct + entry.wrong;
+  }
+
+  if (totalAllSamples === 0 && !includeUntestedWhenEmpty && mode !== 'low-sample') {
+    return [];
+  }
+
+  const rows = [];
+  for (const [code, key] of Object.entries(KEYS)) {
+    if (!/^[a-z]$/.test(key.char)) continue;
+    const entry = normalizeEntry(byKey[code]);
+    const total = entry.correct + entry.wrong;
+    const cls = classifyAccuracy(entry.correct, entry.wrong);
+
+    let errorScore = 0;
+    if (entry.wrong > 0) {
+      const smoothedErrorRate = entry.wrong / (total + 2);
+      const volumeFactor = Math.min(1, Math.log1p(entry.wrong) / Math.log1p(12));
+      let rawSeverity = Math.min(1, 0.65 * smoothedErrorRate + 0.35 * volumeFactor);
+      if (cls.tier === 'good') {
+        rawSeverity *= 0.2;
+      }
+      errorScore = errorWeight * rawSeverity;
+    }
+
+    const sampleDeficit = targetSamples > 0 ? Math.max(0, (targetSamples - total) / targetSamples) : 0;
+    const sampleScore = sampleWeight * sampleDeficit;
+
+    let score = 0;
+    let reason = 'error';
+    if (mode === 'errors') {
+      if (entry.wrong <= 0) continue;
+      score = errorScore;
+      reason = 'error';
+    } else if (mode === 'low-sample') {
+      if (total >= targetSamples) continue;
+      score = sampleScore;
+      reason = 'low-sample';
+    } else {
+      score = errorScore + sampleScore;
+      if (score < 0.05) continue;
+      const hasError = errorScore >= 0.08;
+      const hasLowSample = sampleDeficit > 0;
+      reason = hasError && hasLowSample ? 'both' : hasError ? 'error' : 'low-sample';
+    }
+
+    rows.push({
+      code,
+      char: key.char,
+      label: key.label,
+      correct: entry.correct,
+      wrong: entry.wrong,
+      total,
+      rate: cls.rate,
+      tier: cls.tier,
+      errorScore,
+      sampleScore,
+      score,
+      reason,
+    });
+  }
+
+  rows.sort((a, b) => b.score - a.score || b.wrong - a.wrong || a.total - b.total);
+  return rows.slice(0, limit);
+}
+
+/**
  * Totals across English ('en') and Chinese/IME ('zh') sessions.
  */
 export function getSessionTotals(stats) {

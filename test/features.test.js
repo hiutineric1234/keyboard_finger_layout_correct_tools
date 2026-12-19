@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  RECOMMENDATION_WEIGHTS,
   classifyAccuracy,
   computeFingerStats,
   createEmptyStats,
   getKeySummary,
+  getRecommendedKeyTargets,
   getSessionTotals,
   getWeakKeys,
   mergeStats,
@@ -13,10 +15,14 @@ import {
 } from '../stats-store.js';
 import {
   analyzeArticleText,
+  buildPersonalizedSearchQueries,
   cleanExternalText,
   groupPromptWordIndices,
   indexArticles,
+  parseDoajSearchResults,
+  parseWikipediaSearchPages,
   recommendArticles,
+  selectBestOnlineCandidates,
   stripPromptSymbols,
 } from '../article-matcher.js';
 import { KEYS, KEY_ROWS } from '../keyboard-map.js';
@@ -84,14 +90,18 @@ test('mergeStats keeps the larger sample record per key without double-counting'
 
 test('built-in open-source article library is valid and recommends high-C articles when C is weak', () => {
   const raw = JSON.parse(readFileSync(new URL('../data/articles.json', import.meta.url), 'utf8'));
-  assert.ok(Array.isArray(raw) && raw.length >= 25, `Expected >= 25 articles, got ${raw.length}`);
+  assert.ok(Array.isArray(raw) && raw.length >= 250, `Expected >= 250 articles, got ${raw.length}`);
 
+  const ids = new Set();
   for (const a of raw) {
-    assert.ok(a.id && a.title && a.license && a.text.length >= 80);
+    assert.ok(a.id && a.title && a.license && a.text.length >= 100, `Invalid article: ${a?.id}`);
+    assert.ok(!ids.has(a.id), `Duplicate article id: ${a.id}`);
+    ids.add(a.id);
+    assert.ok(!/\d/.test(a.text), `Article ${a.id} should not contain digits`);
   }
 
   const indexed = indexArticles(raw);
-  const weakC = [{ code: 'KeyC', char: 'c', label: 'C', score: 5 }];
+  const weakC = [{ code: 'KeyC', char: 'c', label: 'C', score: 5, reason: 'error' }];
   const recs = recommendArticles(indexed, weakC, { limit: 5 });
   assert.equal(recs.length, 5);
   // Top recommendation should be strongly C-dense (e.g., Carbon Chemistry, Classic Cinema, or Clockwork)
@@ -222,4 +232,139 @@ test('groupPromptWordIndices keeps each full word attached to its trailing space
     groupPromptWordIndices(edge.length, (i) => edge[i]).map((idxs) => idxs.map((i) => edge[i]).join('')),
     [' ', 'a ', ' ', 'b ']
   );
+});
+
+test('getRecommendedKeyTargets weights errors (75%) above low-sample keys (25%) and demotes mastered keys', () => {
+  assert.equal(RECOMMENDATION_WEIGHTS.errorWeight, 0.75);
+  assert.equal(RECOMMENDATION_WEIGHTS.sampleWeight, 0.25);
+
+  const stats = createEmptyStats();
+  // U: heavy error key (10 wrong, 2 right)
+  for (let i = 0; i < 10; i++) recordKeyResult(stats, { code: 'KeyU', status: 'wrong' });
+  for (let i = 0; i < 2; i++) recordKeyResult(stats, { code: 'KeyU', status: 'correct' });
+
+  // E: mastered green key with 1 slip (19 right, 1 wrong -> 95% good tier)
+  for (let i = 0; i < 19; i++) recordKeyResult(stats, { code: 'KeyE', status: 'correct' });
+  recordKeyResult(stats, { code: 'KeyE', status: 'wrong' });
+
+  // F: partially sampled clean key (4 right, 0 wrong)
+  for (let i = 0; i < 4; i++) recordKeyResult(stats, { code: 'KeyF', status: 'correct' });
+
+  // N: well-sampled clean key (12 right, 0 wrong) -> should not appear in auto or low-sample
+  for (let i = 0; i < 12; i++) recordKeyResult(stats, { code: 'KeyN', status: 'correct' });
+
+  const auto = getRecommendedKeyTargets(stats, { mode: 'auto', limit: 26 });
+  assert.equal(auto[0].char, 'u');
+  assert.equal(auto[0].reason, 'error');
+  const qEntry = auto.find((t) => t.char === 'q'); // 0 samples
+  const fEntry = auto.find((t) => t.char === 'f'); // 4 samples
+  const eEntry = auto.find((t) => t.char === 'e'); // 95% mastered
+  const nEntry = auto.find((t) => t.char === 'n'); // 12 clean samples
+
+  assert.ok(qEntry && fEntry, 'Expected untested Q and low-sample F in auto targets');
+  assert.ok(auto[0].score > qEntry.score, 'Error key U must outrank untested Q');
+  assert.ok(qEntry.score > fEntry.score, 'Untested Q must outrank partially sampled F');
+  assert.ok(!eEntry || qEntry.score > eEntry.score, 'Untested Q must outrank mastered green E');
+  assert.equal(nEntry, undefined, 'Well-sampled clean key N should be excluded');
+
+  const errorsOnly = getRecommendedKeyTargets(stats, { mode: 'errors', limit: 10 });
+  assert.ok(errorsOnly.every((t) => t.wrong > 0 && t.reason === 'error'));
+
+  const lowSampleOnly = getRecommendedKeyTargets(stats, { mode: 'low-sample', limit: 26 });
+  assert.ok(lowSampleOnly.every((t) => t.total < 12 && t.reason === 'low-sample'));
+  assert.equal(lowSampleOnly.find((t) => t.char === 'n'), undefined);
+});
+
+test('recommendArticles uses normalized baseline lift so error and rare target keys balance cleanly', () => {
+  const articles = indexArticles([
+    { id: 'both', title: 'Both U and Z', text: 'azure ultra fluid buzz turn pure bronze curve unit zone' },
+    { id: 'u-only', title: 'Only U', text: 'turn under upper ultra run current structure future curve' },
+    { id: 'z-only', title: 'Only Z', text: 'jazz zebra plaza bronze horizon dazzle zigzag' },
+    { id: 'e-heavy', title: 'Common E', text: 'every serene evening breeze keeps three deep trees evergreen' },
+  ]);
+
+  const targets = [
+    { char: 'u', score: 0.75, reason: 'error' },
+    { char: 'z', score: 0.25, reason: 'low-sample' },
+  ];
+  const ranked = recommendArticles(articles, targets, { limit: 4 });
+  assert.equal(ranked[0].id, 'both');
+  assert.equal(ranked[1].id, 'u-only');
+  assert.equal(ranked[2].id, 'z-only');
+  assert.equal(ranked[3].id, 'e-heavy');
+  assert.equal(ranked[0].matchedKeys[0].reason, 'error');
+});
+
+test('personalized Wikipedia query builder, parser, and candidate selector filter and rank accurately', () => {
+  const custom = buildPersonalizedSearchQueries([{ char: 'u' }], { userQuery: 'space telescope' });
+  assert.deepEqual(custom, ['space telescope']);
+
+  const q0 = buildPersonalizedSearchQueries([{ char: 'u' }, { char: 'q' }], { seed: 0 });
+  const q1 = buildPersonalizedSearchQueries([{ char: 'u' }, { char: 'q' }], { seed: 1 });
+  assert.equal(q0.length, 2);
+  assert.notDeepEqual(q0, q1);
+
+  const apiPayload = {
+    query: {
+      pages: {
+        1: { pageid: 1, title: 'Stub', extract: 'Too short.' },
+        2: { pageid: 2, title: 'Disambig', extract: 'Quartz may refer to several minerals and places in geography and science across Europe and Asia.' },
+        3: { pageid: 3, title: 'Existing Title', extract: 'Quartz crystals form in igneous rocks and display unusual piezoelectric properties prized in exact clock oscillators.' },
+        4: { pageid: 4, title: 'Ultraviolet Astronomy', extract: 'Ultraviolet astronomy observes luminous celestial structures using orbital telescopes above turbulent atmospheric humidity, unlocking subtle chemical clues.' },
+        5: { pageid: 5, title: 'Plain Meadow', extract: 'Green fields spread across gentle rolling hills where sheep graze peacefully under soft drifting clouds all afternoon long.' },
+      },
+    },
+  };
+  const parsed = parseWikipediaSearchPages(apiPayload);
+  assert.equal(parsed.length, 3); // Stub and Disambig dropped
+
+  const selected = selectBestOnlineCandidates(
+    parsed,
+    [{ id: 'old-3', title: 'existing title', text: 'already present' }],
+    [{ char: 'u', score: 0.75, reason: 'error' }],
+    { maxAdd: 2 }
+  );
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].title, 'Ultraviolet Astronomy');
+});
+
+test('parseDoajSearchResults filters language, strips HTML/URLs/digits, and rejects equations', () => {
+  const payload = {
+    results: [
+      {
+        id: 'en-ok',
+        bibjson: {
+          title: '<b>Ocean</b> Currents and Optics',
+          journal: { title: 'Journal of Marine Optics', language: ['EN'] },
+          abstract: '<p>Marine optical sensors measure subtle blue and green scattering across coastal currents every season, giving researchers clear insight into deep circulation patterns and drifting plankton blooms near calm harbors. See https://example.org/paper for tables and figures from 2024.</p>',
+        },
+      },
+      {
+        id: 'non-en',
+        bibjson: {
+          title: 'Etude Marine',
+          journal: { title: 'Revue Marine', language: ['FR'] },
+          abstract: 'Cette etude analyse les courants marins et la lumiere bleue dans les oceans profonds pendant plusieurs saisons consecutives pour observer le plancton et la circulation.',
+        },
+      },
+      {
+        id: 'math-heavy',
+        bibjson: {
+          title: 'Matrix Proofs',
+          journal: { title: 'Pure Algebra', language: ['EN'] },
+          abstract: 'x=1+2+3+4+5+6+7+8+9=45; y=10*20*30; z=11+22+33+44; f(x)=x^2+2x+1; g(y)=3y^3-4y+5; h(z)=7z+8; alpha=0.123456; beta=9.876543.',
+        },
+      },
+    ],
+  };
+
+  const parsed = parseDoajSearchResults(payload, { maxChars: 650, minChars: 140 });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].id, 'doaj-en-ok');
+  assert.equal(parsed[0].title, 'Ocean Currents and Optics');
+  assert.equal(parsed[0].author, 'Journal of Marine Optics');
+  assert.equal(parsed[0].license, 'DOAJ Open Access');
+  assert.ok(!/<[^>]+>/.test(parsed[0].text));
+  assert.ok(!/https?:\/\//i.test(parsed[0].text));
+  assert.ok(!/\d/.test(parsed[0].text));
 });

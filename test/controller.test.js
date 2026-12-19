@@ -343,3 +343,37 @@ test('backspacing a wrong-finger (yellow) key and retyping with the right finger
   assert.equal(retrySummary.correct, 0);
   assert.equal(app.state.correctKeys, 0);
 });
+
+test('finishing an article auto-switches to the next recommended article without immediate repeats', () => {
+  const app = controller('sandbox');
+  const arts = articleMatcher.indexArticles([
+    { id: 'a1', title: 'First', text: 'ab' },
+    { id: 'a2', title: 'Second', text: 'cd' },
+  ]);
+  app.state.articles = arts;
+  app.state.recommendedArticles = arts;
+  app.state.selectedArticleId = 'a1';
+  app.state.articleFocus = 'all';
+  app.setMode('articles');
+  assert.equal(app.state.targetText, 'ab');
+
+  app.timers.length = 0;
+  app.press('KeyA');
+  app.press('KeyB');
+  assert.equal(app.timers.length, 1);
+  app.timers.shift().fn();
+
+  assert.equal(app.state.selectedArticleId, 'a2');
+  assert.equal(app.state.targetText, 'cd');
+  assert.equal(app.state.cursor, 0);
+
+  // Completing the last article in the pool wraps cleanly without immediately repeating a2.
+  app.timers.length = 0;
+  app.press('KeyC');
+  app.press('KeyD');
+  assert.equal(app.timers.length, 1);
+  app.timers.shift().fn();
+
+  assert.equal(app.state.selectedArticleId, 'a1');
+  assert.equal(app.state.targetText, 'ab');
+});

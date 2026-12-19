@@ -1268,6 +1268,29 @@ body.embed-mode .app-shell {
   gap: 6px;
 }
 
+.article-search-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+#articleSearchInput {
+  flex: 1;
+  min-width: 180px;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  outline: none;
+}
+
+#articleSearchInput:focus {
+  border-color: var(--accent);
+}
+
 .article-controls select {
   background: var(--bg-card);
   color: var(--text);
@@ -1307,6 +1330,24 @@ body.embed-mode .app-shell {
   color: #bae6fd;
   font-size: 0.71rem;
   font-weight: 600;
+}
+
+.article-tag.tag-error {
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.article-tag.tag-low-sample {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.42);
+  color: #99f6e4;
+}
+
+.article-tag.tag-both {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fde68a;
 }
 
 /* Chinese / IME Panel */

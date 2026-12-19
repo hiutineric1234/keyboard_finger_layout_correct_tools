@@ -261,13 +261,18 @@
           <div class="article-bar" id="articleBar" hidden>
             <div class="article-controls">
               <select id="articleFocusSelect" aria-label="Filter articles by target key">
-                <option value="auto">Auto: My Weak Keys</option>
+                <option value="auto">Auto: Error 75% + Low-Sample 25%</option>
+                <option value="errors">Errors Only</option>
+                <option value="low-sample">Low-Sample Only</option>
                 <option value="all">All Articles</option>
               </select>
               <select id="articleSelect" aria-label="Select practice article"></select>
               <button type="button" class="btn btn-secondary btn-sm" id="nextArticleBtn">Next Recommended</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="fetchWikiBtn">+ Wikipedia</button>
               <button type="button" class="btn btn-ghost btn-sm" id="openPasteArticleBtn">+ Paste</button>
+            </div>
+            <div class="article-search-row">
+              <input type="search" id="articleSearchInput" placeholder="Search DOAJ &amp; Wikipedia topic (e.g. robotics, jazz, ecology)…" aria-label="Search personalized online articles" />
+              <button type="button" class="btn btn-secondary btn-sm" id="fetchWikiBtn">Find More (DOAJ + Wiki)</button>
             </div>
             <div class="article-meta" id="articleMeta">Loading open-source article library…</div>
           </div>

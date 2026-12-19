@@ -24,6 +24,7 @@ import {
   computeFingerStats,
   createEmptyStats,
   getKeySummary,
+  getRecommendedKeyTargets,
   getSessionTotals,
   getWeakKeys,
   mergeStats,
@@ -31,10 +32,14 @@ import {
   recordKeyResult,
 } from './stats-store.js';
 import {
+  buildPersonalizedSearchQueries,
   cleanExternalText,
   groupPromptWordIndices,
   indexArticles,
+  parseDoajSearchResults,
+  parseWikipediaSearchPages,
   recommendArticles,
+  selectBestOnlineCandidates,
   stripPromptSymbols,
 } from './article-matcher.js';
 import { initBridge } from './fingersense-bridge.js';
@@ -135,6 +140,7 @@ const els = {
   articleFocusSelect: document.getElementById('articleFocusSelect'),
   articleSelect: document.getElementById('articleSelect'),
   nextArticleBtn: document.getElementById('nextArticleBtn'),
+  articleSearchInput: document.getElementById('articleSearchInput'),
   fetchWikiBtn: document.getElementById('fetchWikiBtn'),
   openPasteArticleBtn: document.getElementById('openPasteArticleBtn'),
   articleMeta: document.getElementById('articleMeta'),
@@ -223,8 +229,10 @@ const state = {
   articles: [],
   customArticles: loadCustomArticles(),
   recommendedArticles: [],
-  articleFocus: 'auto', // 'auto' | 'all' | 'a'..'z'
+  articleFocus: 'auto', // 'auto' | 'errors' | 'low-sample' | 'all' | 'a'..'z'
   selectedArticleId: null,
+  completedArticleIds: new Set(),
+  wikiSearchSeed: 0,
   imeComposing: false,
   promptGeneration: 0,
   pendingEvals: [],
@@ -939,7 +947,7 @@ function commitEvaluation(job, camPred) {
     saveLifetimeStats();
     renderKeyboardHeatmap();
     updateImeSummary();
-    if (state.mode === 'articles' && state.articleFocus === 'auto') {
+    if (state.mode === 'articles' && ['auto', 'errors', 'low-sample'].includes(state.articleFocus)) {
       refreshArticleRecommendations(false);
     }
     notifyBridgeKeypress({
@@ -1498,15 +1506,19 @@ function updateImeSummary() {
 function populateFocusSelect() {
   if (!els.articleFocusSelect || !els.articleFocusSelect.appendChild) return;
   els.articleFocusSelect.innerHTML = '';
-  const autoOpt = document.createElement('option');
-  autoOpt.value = 'auto';
-  autoOpt.textContent = 'Auto: My Weak Keys';
-  els.articleFocusSelect.appendChild(autoOpt);
 
-  const allOpt = document.createElement('option');
-  allOpt.value = 'all';
-  allOpt.textContent = 'All Articles';
-  els.articleFocusSelect.appendChild(allOpt);
+  const fixedOptions = [
+    ['auto', 'Auto: Error (75%) + Low-Sample (25%)'],
+    ['errors', 'Errors Only (Weak Keys)'],
+    ['low-sample', 'Low-Sample Keys (Need Data)'],
+    ['all', 'All Articles'],
+  ];
+  for (const [val, label] of fixedOptions) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    els.articleFocusSelect.appendChild(opt);
+  }
 
   for (let code = 97; code <= 122; code++) {
     const ch = String.fromCharCode(code);
@@ -1518,17 +1530,41 @@ function populateFocusSelect() {
   els.articleFocusSelect.value = state.articleFocus;
 }
 
-function refreshArticleRecommendations(selectBest = false) {
-  const weakKeys = getWeakKeys(state.lifetimeStats, { minSamples: 1, limit: 5 });
-  const focusChar =
-    state.articleFocus === 'auto' || state.articleFocus === 'all'
-      ? null
-      : state.articleFocus;
-  const effectiveWeak = state.articleFocus === 'all' ? [] : weakKeys;
+function getActiveArticleTargets() {
+  if (state.articleFocus === 'auto') {
+    return {
+      targets: getRecommendedKeyTargets(state.lifetimeStats, { mode: 'auto', limit: 8 }),
+      focusChar: null,
+    };
+  }
+  if (state.articleFocus === 'errors') {
+    return {
+      targets: getRecommendedKeyTargets(state.lifetimeStats, { mode: 'errors', limit: 8 }),
+      focusChar: null,
+    };
+  }
+  if (state.articleFocus === 'low-sample') {
+    return {
+      targets: getRecommendedKeyTargets(state.lifetimeStats, {
+        mode: 'low-sample',
+        limit: 8,
+        includeUntestedWhenEmpty: true,
+      }),
+      focusChar: null,
+    };
+  }
+  if (state.articleFocus === 'all') {
+    return { targets: [], focusChar: null };
+  }
+  return { targets: [], focusChar: state.articleFocus };
+}
 
-  state.recommendedArticles = recommendArticles(state.articles, effectiveWeak, {
+function refreshArticleRecommendations(selectBest = false) {
+  const { targets, focusChar } = getActiveArticleTargets();
+
+  state.recommendedArticles = recommendArticles(state.articles, targets, {
     focusChar,
-    limit: 50,
+    limit: 500,
   });
 
   if (els.articleSelect && els.articleSelect.appendChild) {
@@ -1554,6 +1590,32 @@ function refreshArticleRecommendations(selectBest = false) {
   renderArticleMeta();
 }
 
+function advanceToNextRecommendedArticle() {
+  const finishedId = state.selectedArticleId;
+  if (finishedId) {
+    state.completedArticleIds.add(finishedId);
+  }
+  refreshArticleRecommendations(false);
+  if (state.recommendedArticles.length === 0) return null;
+
+  let next = state.recommendedArticles.find((a) => !state.completedArticleIds.has(a.id));
+  if (!next) {
+    state.completedArticleIds.clear();
+    if (state.recommendedArticles.length > 1 && finishedId) {
+      state.completedArticleIds.add(finishedId);
+    }
+    next =
+      state.recommendedArticles.find((a) => !state.completedArticleIds.has(a.id)) ||
+      state.recommendedArticles[0];
+  }
+
+  if (next) {
+    state.selectedArticleId = next.id;
+    if (els.articleSelect) els.articleSelect.value = next.id;
+  }
+  return next;
+}
+
 function getSelectedArticle() {
   return (
     state.recommendedArticles.find((a) => a.id === state.selectedArticleId) ||
@@ -1566,13 +1628,32 @@ function renderArticleMeta() {
   if (!els.articleMeta) return;
   const a = getSelectedArticle();
   if (!a) {
-    els.articleMeta.textContent = 'No articles loaded yet. Click + Wikipedia or + Paste to add one.';
+    els.articleMeta.textContent = 'No articles loaded yet. Use Find Personalized (Web) or + Paste to add one.';
     return;
   }
   const tags = (a.matchedKeys || [])
-    .map((m) => `<span class="article-tag">${escapeHtml(m.char.toUpperCase())}: ${m.count}× (${m.pct}%)</span>`)
+    .map((m) => {
+      const reason = m.reason || '';
+      const cls =
+        reason === 'both'
+          ? 'article-tag tag-both'
+          : reason === 'low-sample'
+            ? 'article-tag tag-low-sample'
+            : reason === 'error'
+              ? 'article-tag tag-error'
+              : 'article-tag';
+      const suffix =
+        reason === 'both'
+          ? ' err+low'
+          : reason === 'low-sample'
+            ? ' low'
+            : reason === 'error'
+              ? ' err'
+              : '';
+      return `<span class="${cls}">${escapeHtml(m.char.toUpperCase())}${suffix}: ${m.count}× (${m.pct}%)</span>`;
+    })
     .join('');
-  els.articleMeta.innerHTML = `${tags}<span><strong>${escapeHtml(a.author || 'Open Source')}</strong> · ${escapeHtml(a.license || 'Public Domain')} · ${a.stats?.wordCount || 0} words</span>`;
+  els.articleMeta.innerHTML = `${tags}<span><strong>${escapeHtml(a.author || 'Open Source')}</strong> · ${escapeHtml(a.license || 'Public Domain')} · ${a.stats?.wordCount || 0} words · ${state.articles.length} articles</span>`;
 }
 
 async function loadArticlesLibrary() {
@@ -1600,7 +1681,7 @@ async function loadArticlesLibrary() {
 }
 
 function addCustomArticle(title, rawText, author = 'Custom Article', license = 'User Supplied') {
-  const cleaned = cleanExternalText(rawText, 500);
+  const cleaned = cleanExternalText(rawText, 650);
   if (cleaned.length < 20) return null;
   const entry = {
     id: `custom-${Date.now()}`,
@@ -1611,7 +1692,7 @@ function addCustomArticle(title, rawText, author = 'Custom Article', license = '
     text: cleaned,
   };
   state.customArticles.unshift(entry);
-  if (state.customArticles.length > 20) state.customArticles.pop();
+  if (state.customArticles.length > 100) state.customArticles.length = 100;
   saveCustomArticles();
 
   const indexed = indexArticles([entry])[0];
@@ -1621,6 +1702,43 @@ function addCustomArticle(title, rawText, author = 'Custom Article', license = '
   if (els.articleSelect) els.articleSelect.value = indexed.id;
   setMode('articles');
   return indexed;
+}
+
+function addCustomArticlesBatch(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return 0;
+  const existingIds = new Set(state.articles.map((a) => String(a.id)));
+  const existingTitles = new Set(state.articles.map((a) => String(a.title || '').trim().toLowerCase()));
+  const fresh = [];
+
+  for (const raw of entries) {
+    if (!raw || typeof raw.text !== 'string' || raw.text.length < 20) continue;
+    const id = String(raw.id || `custom-${Date.now()}-${fresh.length}`);
+    const title = String(raw.title || 'Custom Article').trim().slice(0, 80);
+    const titleKey = title.toLowerCase();
+    if (existingIds.has(id) || existingTitles.has(titleKey)) continue;
+    existingIds.add(id);
+    existingTitles.add(titleKey);
+    fresh.push({
+      id,
+      title,
+      author: raw.author || 'Wikipedia (CC BY-SA 4.0)',
+      license: raw.license || 'CC BY-SA 4.0',
+      category: raw.category || 'Wikipedia',
+      text: raw.text,
+    });
+  }
+
+  if (fresh.length === 0) return 0;
+  state.customArticles = [...fresh, ...state.customArticles].slice(0, 100);
+  saveCustomArticles();
+
+  const indexed = indexArticles(fresh);
+  state.articles = [...indexed, ...state.articles];
+  state.selectedArticleId = indexed[0].id;
+  refreshArticleRecommendations(false);
+  if (els.articleSelect) els.articleSelect.value = state.selectedArticleId;
+  setMode('articles');
+  return fresh.length;
 }
 
 const notifyBridgeKeypress = initBridge({
@@ -2535,6 +2653,9 @@ function handleKeyDown(ev) {
           state.promptGeneration === doneGen &&
           state.cursor >= state.targetText.length
         ) {
+          if (state.mode === 'articles') {
+            advanceToNextRecommendedArticle();
+          }
           setMode(state.mode);
         }
       }, Math.max(320, state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS) + 60);
@@ -3156,31 +3277,84 @@ function init() {
       els.nextArticleBtn.blur();
     });
   }
+  const runPersonalizedWikiSearch = async () => {
+    if (!els.fetchWikiBtn) return;
+    els.fetchWikiBtn.disabled = true;
+    els.fetchWikiBtn.textContent = 'Searching…';
+    try {
+      const { targets, focusChar } = getActiveArticleTargets();
+      const seed = state.wikiSearchSeed++;
+      const queries = buildPersonalizedSearchQueries(targets, {
+        focusChar,
+        userQuery: els.articleSearchInput?.value || '',
+        seed,
+      });
+
+      const doajPage = (seed % 3) + 1;
+      const candidates = [];
+      for (const q of queries) {
+        const doajQuery = `bibjson.journal.language:EN AND ${q}`;
+        const doajUrl = `https://doaj.org/api/search/articles/${encodeURIComponent(doajQuery)}?pageSize=25&page=${doajPage}`;
+        const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=20&prop=extracts&exintro=1&explaintext=1&exchars=750`;
+
+        const [doajRes, wikiRes] = await Promise.allSettled([
+          fetch(doajUrl, { headers: { Accept: 'application/json' } }),
+          fetch(wikiUrl),
+        ]);
+
+        if (doajRes.status === 'fulfilled' && doajRes.value.ok) {
+          const doajData = await doajRes.value.json();
+          candidates.push(...parseDoajSearchResults(doajData, { maxChars: 650, minChars: 160 }));
+        }
+        if (wikiRes.status === 'fulfilled' && wikiRes.value.ok) {
+          const wikiData = await wikiRes.value.json();
+          candidates.push(...parseWikipediaSearchPages(wikiData, { maxChars: 650, minChars: 120 }));
+        }
+      }
+
+      if (candidates.length < 2) {
+        const randUrl =
+          'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=random&grnnamespace=0&grnlimit=12&prop=extracts&exintro=1&explaintext=1&exchars=750';
+        const randRes = await fetch(randUrl);
+        if (randRes.ok) {
+          const randData = await randRes.json();
+          candidates.push(...parseWikipediaSearchPages(randData, { maxChars: 650, minChars: 120 }));
+        }
+      }
+
+      const best = selectBestOnlineCandidates(candidates, state.articles, targets, {
+        focusChar,
+        maxAdd: 5,
+      });
+      const addedCount = addCustomArticlesBatch(best);
+      if (els.articleMeta) {
+        if (addedCount > 0) {
+          const note = document.createElement('span');
+          note.textContent = ` · Added ${addedCount} from DOAJ + Wiki for "${queries.join(', ')}"`;
+          els.articleMeta.appendChild?.(note);
+        } else {
+          els.articleMeta.textContent = `No new matching passages found for "${queries.join(', ')}" — try another topic or click again.`;
+        }
+      }
+    } catch (err) {
+      if (els.articleMeta) {
+        els.articleMeta.textContent = `Could not search DOAJ/Wikipedia (${err?.message || 'offline'}). Use the ${state.articles.length} built-in articles or + Paste.`;
+      }
+    } finally {
+      els.fetchWikiBtn.disabled = false;
+      els.fetchWikiBtn.textContent = 'Find More (DOAJ + Wiki)';
+      els.fetchWikiBtn.blur();
+    }
+  };
+
   if (els.fetchWikiBtn) {
-    els.fetchWikiBtn.addEventListener('click', async () => {
-      els.fetchWikiBtn.disabled = true;
-      els.fetchWikiBtn.textContent = 'Loading…';
-      try {
-        const res = await fetch('https://en.wikipedia.org/api/rest_v1/page/random/summary');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const added = addCustomArticle(
-          data.title || 'Wikipedia Summary',
-          data.extract || '',
-          'Wikipedia (CC BY-SA 4.0)',
-          'CC BY-SA 4.0'
-        );
-        if (!added && els.articleMeta) {
-          els.articleMeta.textContent = 'Fetched summary was too short — try clicking + Wikipedia again.';
-        }
-      } catch (err) {
-        if (els.articleMeta) {
-          els.articleMeta.textContent = `Could not fetch Wikipedia (${err?.message || 'offline'}). Use the built-in library or + Paste.`;
-        }
-      } finally {
-        els.fetchWikiBtn.disabled = false;
-        els.fetchWikiBtn.textContent = '+ Wikipedia';
-        els.fetchWikiBtn.blur();
+    els.fetchWikiBtn.addEventListener('click', runPersonalizedWikiSearch);
+  }
+  if (els.articleSearchInput) {
+    els.articleSearchInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        runPersonalizedWikiSearch();
       }
     });
   }
