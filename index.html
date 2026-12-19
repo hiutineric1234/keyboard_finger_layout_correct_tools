@@ -47,7 +47,7 @@
         <div class="panel-header">
           <div>
             <h2>Camera &amp; Key Calibration</h2>
-            <p class="panel-hint">Moved your stand? Click <strong>Auto-Fit Hands</strong>, rest on <strong>A S D F · J K L ;</strong>, and press <strong>Space</strong> — zero manual sizing needed!</p>
+            <p class="panel-hint">Show both full hands, including palms and wrists. For an angled camera, use <strong>Click 4 Corners</strong> to align Q, P, /, Z. Auto-Fit Hands gives a starting grid for overhead views.</p>
           </div>
           <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
         </div>
@@ -108,7 +108,22 @@
           <button type="button" class="btn btn-ghost btn-sm" id="resetCornersBtn">
             Reset Grid
           </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="confirmGridBtn" title="Confirm the saved grid matches physical key centers in this camera view">
+            Grid aligned
+          </button>
         </div>
+
+        <div class="recognition-controls">
+          <label for="analysisWait">Finger feedback wait (ms)</label>
+          <input id="analysisWait" type="number" min="250" max="2000" step="250" value="1000" aria-describedby="analysisWaitHint" />
+          <span id="analysisWaitHint">Uses a local tracking cache. Typed keys appear immediately.</span>
+        </div>
+        <div class="recognition-controls">
+          <label for="cameraDelay">Camera delay (ms)</label>
+          <input id="cameraDelay" type="number" min="0" max="1500" step="20" value="80" aria-describedby="cameraDelayHint" />
+          <span id="cameraDelayHint">Try 0 for a local webcam; increase if phone video trails your presses.</span>
+        </div>
+        <p class="camera-guidance" id="cameraGuidance" data-state="idle" role="status">Start the camera to check setup.</p>
 
         <div class="tune-bar" aria-label="Fine-tune grid size and tilt">
           <div class="tune-group">
@@ -257,7 +272,7 @@
             <strong>Select it in FingerSense:</strong> Click <em>↻ Refresh</em> next to the camera dropdown, pick <em>Iriun Webcam</em> / <em>Camo</em>, and click <em>Start Camera</em>.
           </li>
           <li>
-            <strong>Position the iPad:</strong> Mount it slightly <strong>above and behind</strong> your keyboard (or angled down from the side) so all 10 fingertips and the full <code>Q–P / Z–/</code> area stay visible.
+            <strong>Frame the whole hands:</strong> Mount the camera above the keyboard looking down. Keep both palms, wrists and all 10 fingertips visible during reaches. If only fingertips show, reduce Zoom or raise the camera. Avoid a low side view where fingers hide one another.
           </li>
           <li>
             <strong>Fix orientation if needed:</strong> If the feed is upside down, turn on <strong>Rotate 180°</strong>. If hands look flipped, toggle <strong>Mirror H</strong> and/or <strong>Swap L/R</strong> until the colored dots match your real fingers.
@@ -265,7 +280,7 @@
         </ol>
 
         <div class="modal-tip">
-          <strong>Tip for accuracy:</strong> Type slowly (20–45 WPM) with bright even desk lighting when retraining habits so the 30–60 fps camera captures every finger clearly.
+          <strong>Check before practice:</strong> The footer must show hands tracked, with colored dots on the correct fingers. Align Q, P, /, Z using <em>Click 4 Corners</em>; a home-row fit cannot measure perspective. Use bright even lighting and type slowly. Keys come directly from keyboard events; camera scores only identify likely fingers and uncertain matches stay unverified.
         </div>
       </div>
       <div class="modal-footer">

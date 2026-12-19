@@ -75,7 +75,8 @@ export class TimingAnalyzer {
     let otherCode = null;
     let fingerId = null;
 
-    // 1. Same-finger overlap detection (100% certain physical proof)
+    // 1. Same-finger overlap is a warning: one finger can bridge adjacent keys,
+    // and switches/browser delivery can overlap during a normal release.
     if (keyInfo.expectedFingers.length === 1 && code !== 'Space') {
       const targetFinger = keyInfo.expectedFingers[0];
       for (const [heldCode, heldEntry] of this.activeDown.entries()) {
@@ -87,18 +88,18 @@ export class TimingAnalyzer {
           otherKey.expectedFingers[0] === targetFinger
         ) {
           const fingerLabel = FINGERS[targetFinger]?.label || targetFinger;
-          status = 'violation';
+          status = 'suspicious';
           kind = 'overlap';
           otherCode = heldCode;
           fingerId = targetFinger;
-          message = `Overlap proof: held ${otherKey.label} while pressing ${keyInfo.label} (both belong to ${fingerLabel} — used two fingers!)`;
+          message = `Key overlap: held ${otherKey.label} while pressing ${keyInfo.label} (both assigned to ${fingerLabel}). Check finger use; overlap alone cannot identify the finger.`;
           break;
         }
       }
     }
 
     // 2. Wrong Shift hand detection (100% certain rule)
-    if (status === 'ok' && activeShifts && activeShifts.size === 1 && keyInfo.hand !== 'Either') {
+    if (status !== 'violation' && activeShifts && activeShifts.size === 1 && keyInfo.hand !== 'Either') {
       const heldShift = Array.from(activeShifts)[0];
       const expectedShift = keyInfo.hand === 'Left' ? 'ShiftRight' : 'ShiftLeft';
       if (heldShift !== expectedShift) {
@@ -289,8 +290,8 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
         status: 'correct',
         source: 'both',
         headline: `Right finger: ${detectedLabel}`,
-        detail: `Camera confirmed right finger — reach was slow (${ikiText}), speed will improve!`,
-        badge: `${cameraPred.confidence}% · slow`,
+        detail: timingPred.message || 'Timing warning; camera matched the expected finger.',
+        badge: `${cameraPred.confidence}% · timing alert`,
       };
     }
     return {
@@ -320,9 +321,11 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
       headline:
         timingPred.kind === 'fast-same-finger'
           ? 'Possible two-finger substitution'
-          : 'Possible finger-hopping (slow reach)',
+          : timingPred.kind === 'overlap'
+            ? 'Key overlap — check finger use'
+            : 'Possible finger-hopping (slow reach)',
       detail: `${timingPred.message}. Expected ${expectedLabels}.`,
-      badge: 'Delay alert',
+      badge: timingPred.kind === 'overlap' ? 'Overlap warning' : 'Delay alert',
     };
   }
 

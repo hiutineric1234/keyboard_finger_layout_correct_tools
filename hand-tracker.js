@@ -48,13 +48,15 @@ export class HandTracker {
     this.swapHands = false;
 
     this.buffer = [];
-    this.maxBufferFrames = 20;
+    this.maxBufferFrames = 300;
     this.lastHands = [];
-    this.lastValidHands = [];
-    this.lastValidHandsTs = 0;
+    this.handHistory = [];
+    this.lastVideoTime = -1;
+    this.lastFrame = null;
+    this.revision = 0;
     this.fpsTimestamps = [];
     this.fps = 0;
-    this.lastFrameSize = { width: 768, height: 432 };
+    this.lastFrameSize = { width: 960, height: 540 };
   }
 
   get isRunning() {
@@ -125,16 +127,12 @@ export class HandTracker {
 
     const constraints = {
       audio: false,
-      video: deviceId
-        ? {
-            deviceId: { exact: deviceId },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          }
-        : {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
+      video: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 60 },
+      },
     };
 
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -166,10 +164,7 @@ export class HandTracker {
     // Re-enumerate now that permission is granted so friendly labels appear
     // (e.g. "Iriun Webcam", "Camo", "EpocCam").
     const devices = await this.listVideoDevices();
-    this.buffer = [];
-    this.lastHands = [];
-    this.lastValidHands = [];
-    this.lastValidHandsTs = 0;
+    this.resetTracking();
     this.fpsTimestamps = [];
     this.fps = 0;
     return devices;
@@ -183,21 +178,31 @@ export class HandTracker {
       this.stream = null;
     }
     this.video.srcObject = null;
-    this.buffer = [];
-    this.lastHands = [];
-    this.lastValidHands = [];
-    this.lastValidHandsTs = 0;
+    this.resetTracking();
     this.fpsTimestamps = [];
     this.fps = 0;
   }
 
   setOrientation({ mirrorX, rotation, swapHands, zoom, panX, panY }) {
+    const before = [this.mirrorX, this.rotation, this.swapHands, this.zoom, this.panX, this.panY].join();
     if (typeof mirrorX === 'boolean') this.mirrorX = mirrorX;
     if (Number.isFinite(rotation)) this.rotation = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
     if (typeof swapHands === 'boolean') this.swapHands = swapHands;
     if (Number.isFinite(zoom)) this.zoom = Math.max(1, Math.min(3, zoom));
     if (Number.isFinite(panX)) this.panX = Math.max(-0.5, Math.min(0.5, panX));
     if (Number.isFinite(panY)) this.panY = Math.max(-0.5, Math.min(0.5, panY));
+    if (before !== [this.mirrorX, this.rotation, this.swapHands, this.zoom, this.panX, this.panY].join()) {
+      this.resetTracking();
+    }
+  }
+
+  resetTracking() {
+    this.buffer = [];
+    this.lastHands = [];
+    this.handHistory = [];
+    this.lastVideoTime = -1;
+    this.lastFrame = null;
+    this.revision += 1;
   }
 
   /**
@@ -209,11 +214,26 @@ export class HandTracker {
       return null;
     }
 
+    const now = performance.now();
+    this.fpsTimestamps = this.fpsTimestamps.filter((ts) => now - ts <= 1000);
+    this.fps = this.fpsTimestamps.length;
+    // requestAnimationFrame may run at 144 Hz while the camera delivers 30 Hz.
+    // Never count or classify the same captured image repeatedly.
+    const frameCount = this.video.getVideoPlaybackQuality?.().totalVideoFrames;
+    const frameId = frameCount > 0 ? `frame:${frameCount}` : `time:${this.video.currentTime}`;
+    if (frameId === this.lastVideoTime) {
+      if (!this.lastFrame) return null;
+      const fresh = now - this.lastFrame.ts <= 150;
+      this.lastHands = fresh ? this.lastFrame.hands : [];
+      return { ...this.lastFrame, hands: this.lastHands, fps: this.fps };
+    }
+    this.lastVideoTime = frameId;
+
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
     const baseW = Math.max(vw, vh);
     const baseH = Math.min(vw, vh);
-    const capScale = Math.min(1, 768 / baseW, 432 / baseH);
+    const capScale = Math.min(1, 960 / baseW, 540 / baseH);
     const outW = Math.round(baseW * capScale);
     const outH = Math.round(baseH * capScale);
     if (this.workCanvas.width !== outW || this.workCanvas.height !== outH) {
@@ -239,13 +259,6 @@ export class HandTracker {
     ctx.drawImage(this.video, -vw / 2, -vh / 2, vw, vh);
     ctx.restore();
 
-    const now = performance.now();
-    this.fpsTimestamps.push(now);
-    while (this.fpsTimestamps.length > 0 && now - this.fpsTimestamps[0] > 1000) {
-      this.fpsTimestamps.shift();
-    }
-    this.fps = this.fpsTimestamps.length;
-
     let hands = [];
     if (this.handLandmarker) {
       const monotonicTs = Math.max(now, this.lastTimestamp + 1);
@@ -253,35 +266,32 @@ export class HandTracker {
 
       try {
         const result = this.handLandmarker.detectForVideo(this.workCanvas, monotonicTs);
-        hands = this._extractHands(result, invHomography);
+        hands = this._extractHands(result, invHomography, now);
+        this.fpsTimestamps.push(now);
+        this.fps = this.fpsTimestamps.length;
       } catch (err) {
         console.warn('Hand detection error on frame:', err);
       }
     }
 
-    if (hands.length > 0) {
-      this.lastValidHands = hands;
-      this.lastValidHandsTs = now;
-    } else if (this.lastValidHands.length > 0 && now - this.lastValidHandsTs <= 250) {
-      hands = this.lastValidHands;
-    }
-
     this.lastHands = hands;
     this.buffer.push({ ts: now, hands });
-    if (this.buffer.length > this.maxBufferFrames) {
+    while (this.buffer.length > this.maxBufferFrames || (this.buffer[0] && now - this.buffer[0].ts > 4000)) {
       this.buffer.shift();
     }
 
-    return {
+    this.lastFrame = {
+      ts: now,
       canvas: this.workCanvas,
       width: outW,
       height: outH,
       hands,
       fps: this.fps,
     };
+    return this.lastFrame;
   }
 
-  _extractHands(result, invHomography) {
+  _extractHands(result, invHomography, now = performance.now()) {
     if (!result || !Array.isArray(result.landmarks)) return [];
 
     // Pre-assign handedness. When 2 hands are detected on an overhead keyboard view,
@@ -294,14 +304,25 @@ export class HandTracker {
       const wx1 = result.landmarks[1][0]?.x ?? 0.5;
       const leftIdx = wx0 <= wx1 ? 0 : 1;
       const rightIdx = 1 - leftIdx;
-      assignedHands[leftIdx] = this.swapHands ? 'Right' : 'Left';
-      assignedHands[rightIdx] = this.swapHands ? 'Left' : 'Right';
+      const flipped = this.swapHands !== this.mirrorX;
+      assignedHands[leftIdx] = flipped ? 'Right' : 'Left';
+      assignedHands[rightIdx] = flipped ? 'Left' : 'Right';
     } else {
       for (let i = 0; i < count; i++) {
-        const rawHandInfo =
-          result.handednesses?.[i]?.[0] || result.handedness?.[i]?.[0] || null;
-        const rawName = rawHandInfo?.categoryName === 'Left' ? 'Left' : 'Right';
-        assignedHands[i] = this.swapHands ? (rawName === 'Left' ? 'Right' : 'Left') : rawName;
+        const wrist = result.landmarks[i]?.[0];
+        const previous = this.handHistory
+          .filter((h) => now - h.ts <= 500)
+          .map((h) => ({ ...h, distance: wrist ? Math.hypot(h.wrist.x - wrist.x, h.wrist.y - wrist.y) : Infinity }))
+          .sort((a, b) => a.distance - b.distance);
+        // Keep identity through a brief one-hand dropout. MediaPipe's label
+        // convention alone differs from our spatial two-hand assignment.
+        if (previous[0]?.distance < 0.18 && (!previous[1] || previous[1].distance - previous[0].distance > 0.05)) {
+          assignedHands[i] = previous[0].hand;
+        } else {
+          // Establish identity with both hands first; do not guess from an
+          // unrelated one-hand classifier label after a long occlusion.
+          assignedHands[i] = null;
+        }
       }
     }
 
@@ -313,6 +334,7 @@ export class HandTracker {
       const rawHandInfo =
         result.handednesses?.[i]?.[0] || result.handedness?.[i]?.[0] || null;
       const hand = assignedHands[i];
+      if (!hand) continue;
 
       const tips = {};
       const tipDefs = HAND_TIP_MAP[hand];
@@ -345,33 +367,30 @@ export class HandTracker {
       });
     }
 
+    const visible = new Set(extracted.map((h) => h.hand));
+    this.handHistory = [
+      ...this.handHistory.filter((h) => !visible.has(h.hand) && now - h.ts <= 500),
+      ...extracted.map((h) => ({ hand: h.hand, wrist: h.wrist, ts: now })),
+    ];
     return extracted;
   }
 
   predictFingerForKey(code) {
-    return evaluateFingerMatch(code, this.buffer);
+    const now = performance.now();
+    return this.predictFingerInWindow(code, now - 100, now, now);
   }
 
   /**
    * Evaluate which finger pressed `code` using all buffered frames within
-   * [startTs, endTs]. Falls back to the latest non-empty frame within 300ms
-   * if the window contains only empty frames (e.g. brief motion blur).
+   * [startTs, endTs]. Never substitute an older pose after tracking drops.
    */
-  predictFingerInWindow(code, startTs, endTs) {
+  predictFingerInWindow(code, startTs, endTs, targetTs = (startTs + endTs) / 2) {
     const windowFrames = this.buffer.filter(
       (f) => f.ts >= startTs && f.ts <= endTs && Array.isArray(f.hands) && f.hands.length > 0
     );
 
     if (windowFrames.length > 0) {
-      return evaluateFingerMatch(code, windowFrames, { useAllFrames: true });
-    }
-
-    const fallback = [...this.buffer]
-      .reverse()
-      .find((f) => endTs - f.ts <= 300 && Array.isArray(f.hands) && f.hands.length > 0);
-
-    if (fallback) {
-      return evaluateFingerMatch(code, [fallback], { useAllFrames: true });
+      return evaluateFingerMatch(code, windowFrames, { useAllFrames: true, targetTs });
     }
 
     return evaluateFingerMatch(code, []);

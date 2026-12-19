@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import * as keyboard from '../keyboard-map.js';
+import * as homography from '../homography.js';
+import * as timing from '../timing-analyzer.js';
+import { HandTracker } from '../hand-tracker.js';
+import { cameraGuidance } from '../camera-diagnostics.js';
+
+// Exercise the real controller with a minimal DOM and synthetic camera samples.
+// Skip browser startup; actual rendering and physical input are checked in-browser.
+const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8')
+  .replace(/^import\s[\s\S]*?;\r?\n/gm, '')
+  .replace(/\binit\(\);\s*$/, '');
+
+function controller(mode = 'sandbox', prompt = null) {
+  let now = 1000;
+  const nodes = new Map();
+  const element = () => ({
+    hidden: true, dataset: {}, width: 960, height: 540, style: {},
+    getContext: () => ({}), querySelectorAll: () => [],
+    classList: { toggle() {}, add() {}, remove() {} },
+  });
+  const document = {
+    createElement: element,
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id);
+    },
+  };
+  class TestTracker extends HandTracker {
+    constructor() {
+      // HandTracker needs only canvas/video factories at construction time.
+      const previous = globalThis.document;
+      globalThis.document = document;
+      try { super(); } finally { globalThis.document = previous; }
+    }
+  }
+  const timers = [];
+  const context = vm.createContext({
+    ...keyboard, ...homography, ...timing, HandTracker: TestTracker,
+    HAND_CONNECTIONS: [], cameraGuidance, document,
+    localStorage: { getItem: () => null },
+    performance: { now: () => now },
+    setTimeout: (fn, wait) => timers.push({ fn, wait }),
+  });
+  vm.runInContext(source, context);
+  const app = vm.runInContext('({ state, tracker, setMode, handleKeyDown, resolvePendingEvals, recomputeHomographies })', context);
+  app.setMode(mode, prompt);
+  app.state.calibrated = true;
+  app.tracker.stream = { active: true };
+  return {
+    ...app, timers,
+    at(value) { now = value; },
+    press(code, key = keyboard.KEYS[code]?.char || code) {
+      app.handleKeyDown({ code, key, target: { tagName: 'DIV' }, preventDefault() {} });
+    },
+  };
+}
+
+function samples() {
+  return [1033, 1066, 1100].map((ts) => ({ ts, hands: [{ hand: 'Left', tips: {
+    'L-Index': { kx: 3.25, ky: 1 }, 'L-Middle': { kx: 2.25, ky: 1 },
+  } }] }));
+}
+
+test('key input is immediate but finger scoring waits one second and reads cached frames', () => {
+  const app = controller();
+  app.press('KeyF');
+  assert.equal(app.state.results[0].char, 'f');
+  assert.equal(app.state.fingerEvaluated, 0);
+  app.tracker.buffer = samples();
+  app.at(1999);
+  app.resolvePendingEvals(1999);
+  assert.equal(app.state.fingerEvaluated, 0);
+  app.at(2000);
+  app.resolvePendingEvals(2000);
+  assert.equal(app.state.fingerCorrect, 1);
+  assert.equal(app.state.results[0].cls, 'ok');
+});
+
+test('rapid consecutive keys receive separate camera windows', () => {
+  const app = controller();
+  app.press('KeyF');
+  app.at(1080);
+  app.press('KeyG');
+  const [first, second] = app.state.pendingEvals;
+  assert.equal(first.endTs, 1120);
+  assert.equal(second.startTs, 1120);
+  assert.ok(first.endTs < second.targetTs);
+});
+
+test('backspace cancels pending scoring and a grid change cannot score an old press', () => {
+  const app = controller();
+  app.press('KeyF');
+  app.press('Backspace');
+  assert.equal(app.state.pendingEvals.length, 0);
+  assert.equal(app.state.results.length, 0);
+  app.at(1100);
+  app.press('KeyF');
+  app.recomputeHomographies();
+  app.tracker.buffer = samples();
+  app.at(2100);
+  app.resolvePendingEvals(2100);
+  assert.equal(app.state.fingerEvaluated, 0);
+});
+
+test('prompt completion waits for the final cached evaluation', () => {
+  const app = controller('habits', 'f');
+  app.press('KeyF');
+  assert.equal(app.state.cursor, 1);
+  assert.ok(app.timers[0].wait > app.state.pendingEvals[0].deadline - 1000);
+  app.press('KeyG'); // Additional presses during completion do not crash or shift the prompt.
+  assert.equal(app.state.totalTyped, 1);
+  app.tracker.buffer = samples();
+  app.at(2000);
+  app.resolvePendingEvals(2000);
+  assert.equal(app.state.fingerCorrect, 1);
+});

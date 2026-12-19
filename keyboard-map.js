@@ -295,14 +295,15 @@ export const PRACTICE_MODES = {
   },
 };
 
-export const MAX_MATCH_DISTANCE = 2.3;
+export const MAX_MATCH_DISTANCE = 0.95;
 
 /**
  * Evaluate which fingertip most likely pressed `code` using recent frame snapshots.
  *
  * @param {string} code - KeyboardEvent.code (e.g. 'KeyB', 'Space')
  * @param {Array<{ hands: Array<{ hand: 'Left'|'Right', tips: Record<string, { kx: number, ky: number }> }> }>} fingertipSamples
- * @param {{ maxDistance?: number, maxFrames?: number, useAllFrames?: boolean }} [options]
+ * Confidence is a heuristic quality score, not a measured probability.
+ * @param {{ maxDistance?: number, maxFrames?: number, useAllFrames?: boolean, targetTs?: number }} [options]
  */
 export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   const key = KEYS[code];
@@ -319,58 +320,94 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
     ? fingertipSamples
     : fingertipSamples.slice(-maxFrames);
 
-  // Track best (minimum) distance per finger ID across non-empty frames
-  const bestByFinger = new Map();
+  // A single lucky/outlier position must not decide a press. Use a weighted
+  // median and require agreement across independent camera frames near it.
+  const byFinger = new Map();
+  const frames = [];
+  const seenTimestamps = new Set();
 
   for (const frame of recent) {
     if (!frame || !Array.isArray(frame.hands) || frame.hands.length === 0) continue;
+    if (Number.isFinite(frame.ts)) {
+      if (seenTimestamps.has(frame.ts)) continue;
+      seenTimestamps.add(frame.ts);
+    }
+    const weight = Number.isFinite(options.targetTs) && Number.isFinite(frame.ts)
+      ? Math.exp(-0.5 * ((frame.ts - options.targetTs) / 45) ** 2)
+      : 1;
+    const distances = new Map();
     for (const hand of frame.hands) {
       if (!hand || !hand.tips) continue;
       for (const [fingerId, pt] of Object.entries(hand.tips)) {
         if (!pt || !Number.isFinite(pt.kx) || !Number.isFinite(pt.ky)) continue;
         let dist;
         if (code === 'Space') {
-          const clampedX = Math.max(1.5, Math.min(8.0, pt.kx));
-          const clampedY = Math.max(2.5, Math.min(3.9, pt.ky));
+          const clampedX = Math.max(key.kx - key.width / 2, Math.min(key.kx + key.width / 2, pt.kx));
+          const clampedY = Math.max(key.ky - 0.45, Math.min(key.ky + 0.45, pt.ky));
           dist = Math.hypot(pt.kx - clampedX, pt.ky - clampedY);
         } else {
           dist = Math.hypot(pt.kx - key.kx, pt.ky - key.ky);
         }
-        const prev = bestByFinger.get(fingerId);
-        if (prev === undefined || dist < prev) {
-          bestByFinger.set(fingerId, dist);
-        }
+        distances.set(fingerId, dist);
       }
+    }
+    if (distances.size === 0) continue;
+    const winner = [...distances].sort((a, b) => a[1] - b[1])[0][0];
+    frames.push({ weight, winner });
+    for (const [fingerId, distance] of distances) {
+      if (!byFinger.has(fingerId)) byFinger.set(fingerId, []);
+      byFinger.get(fingerId).push({ distance, weight });
     }
   }
 
-  if (bestByFinger.size === 0) {
+  if (byFinger.size === 0) {
     return { status: 'unknown', reason: 'No fingertips detected' };
   }
+  if (frames.length < 2) {
+    return { status: 'unknown', reason: 'Too few fresh camera frames — keep hands visible and check camera frame rate' };
+  }
 
-  const ranked = Array.from(bestByFinger.entries())
-    .map(([fingerId, distance]) => ({ fingerId, distance }))
+  const totalWeight = frames.reduce((sum, f) => sum + f.weight, 0);
+  const ranked = Array.from(byFinger.entries())
+    .map(([fingerId, samples]) => {
+      samples.sort((a, b) => a.distance - b.distance);
+      const observedWeight = samples.reduce((sum, s) => sum + s.weight, 0);
+      let cumulative = 0;
+      const distance = samples.find((s) => (cumulative += s.weight) >= observedWeight / 2).distance;
+      return { fingerId, distance, coverage: observedWeight / totalWeight };
+    })
     .sort((a, b) => a.distance - b.distance);
 
   const closest = ranked[0];
   if (closest.distance > maxDistance) {
     return {
       status: 'unknown',
-      reason: 'Nearest fingertip too far from key',
+      reason: 'Fingertips miss the key — align Q, P, /, Z with key centers using Click 4 Corners',
       distance: closest.distance,
     };
   }
 
-  const second = ranked[1];
+  const isCorrect = key.expectedFingers.includes(closest.fingerId);
+  // Either thumb is valid on Space; a tie between those two is harmless.
+  const second = ranked.find((r) => r !== closest &&
+    !(isCorrect && key.expectedFingers.includes(r.fingerId)));
+  const margin = second ? second.distance - closest.distance : 0.8;
+  const support = frames.reduce((sum, f) => sum + (
+    f.winner === closest.fingerId || (isCorrect && key.expectedFingers.includes(f.winner))
+      ? f.weight : 0), 0) / totalWeight;
   const proximityScore = Math.max(0, Math.min(1, 1 - closest.distance / maxDistance));
-  const marginScore = second
-    ? Math.max(0, Math.min(1, (second.distance - closest.distance) / 0.8))
-    : 0.7;
+  const marginScore = Math.max(0, Math.min(1, margin / 0.8));
   const confidence = Math.round(
-    Math.max(0.15, Math.min(0.99, proximityScore * 0.65 + marginScore * 0.35)) * 100
+    Math.min(0.99, proximityScore * 0.55 + marginScore * 0.2 + support * 0.25) * 100
   );
 
-  const isCorrect = key.expectedFingers.includes(closest.fingerId);
+  if (margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 60) {
+    return {
+      status: 'unknown',
+      reason: 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',
+      confidence,
+    };
+  }
 
   return {
     status: isCorrect ? 'correct' : 'wrong',

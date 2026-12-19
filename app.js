@@ -18,11 +18,11 @@ import {
   transformCorners,
 } from './homography.js';
 import { HAND_CONNECTIONS, HandTracker } from './hand-tracker.js';
+import { cameraGuidance } from './camera-diagnostics.js';
 
 const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
 const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
-const CAM_LOOKBACK_MS = 60;
-const CAM_LOOKAHEAD_MS = 170;
+const CAM_WINDOW_MS = 70;
 
 // True 4.5:1 ANSI Q->P / Z->/ proportions for a 16:9 canvas
 const DEFAULT_CORNERS = buildSquareCornersFromQP(
@@ -58,6 +58,10 @@ const els = {
   tapCalibBtn: document.getElementById('tapCalibBtn'),
   clickCalibBtn: document.getElementById('clickCalibBtn'),
   resetCornersBtn: document.getElementById('resetCornersBtn'),
+  confirmGridBtn: document.getElementById('confirmGridBtn'),
+  cameraDelay: document.getElementById('cameraDelay'),
+  analysisWait: document.getElementById('analysisWait'),
+  cameraGuidance: document.getElementById('cameraGuidance'),
 
   tuneWDown: document.getElementById('tuneWDown'),
   tuneWUp: document.getElementById('tuneWUp'),
@@ -118,6 +122,8 @@ const state = {
   settings: loadSettings(),
   H_keyToImg: null, // maps (kx, ky) -> normalized image (x, y)
   H_imgToKey: null, // maps normalized image (x, y) -> (kx, ky)
+  calibrated: false, // verify saved alignment once per camera session/view
+  lastKeyCameraTs: null,
 
   dragIndex: -1,
   dragMode: null, // 'corner' | 'grid' | 'pan' | null
@@ -181,6 +187,7 @@ function loadCorners() {
 }
 
 function saveCorners() {
+  state.calibrated = Boolean(state.H_imgToKey);
   try {
     localStorage.setItem(STORAGE_KEY_CALIB, JSON.stringify(state.corners));
   } catch {
@@ -198,6 +205,8 @@ function loadSettings() {
     swapHands: false,
     showGrid: true,
     deviceId: '',
+    cameraDelayMs: 80,
+    analysisWaitMs: 1000,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -212,6 +221,8 @@ function loadSettings() {
     merged.zoom = Math.max(1, Math.min(3, Number(merged.zoom) || 1));
     merged.panX = Math.max(-0.45, Math.min(0.45, Number(merged.panX) || 0));
     merged.panY = Math.max(-0.45, Math.min(0.45, Number(merged.panY) || 0));
+    merged.cameraDelayMs = Math.max(0, Math.min(1500, Number(merged.cameraDelayMs) || 0));
+    merged.analysisWaitMs = Math.max(250, Math.min(2000, Number(merged.analysisWaitMs) || 1000));
     return merged;
   } catch {
     return defaults;
@@ -227,10 +238,21 @@ function saveSettings() {
 }
 
 function recomputeHomographies() {
+  tracker.resetTracking();
   const imgToKey = computeHomography(state.corners, ANCHOR_DST);
   const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
   state.H_imgToKey = imgToKey;
   state.H_keyToImg = keyToImg;
+}
+
+// View changes invalidate both cached positions and the confirmed key grid.
+function applyTrackerOrientation(options) {
+  const revision = tracker.revision;
+  tracker.setOrientation(options);
+  if (tracker.revision !== revision) {
+    state.calibrated = false;
+    state.lastKeyCameraTs = null;
+  }
 }
 
 // Status helper
@@ -278,6 +300,8 @@ async function handleToggleCamera() {
   }
 
   els.toggleCameraBtn.disabled = true;
+  state.calibrated = false;
+  state.lastKeyCameraTs = null;
   try {
     setStatus('Requesting camera…', 'loading');
     const selectedId = els.cameraSelect.value || undefined;
@@ -322,6 +346,7 @@ async function handleToggleCamera() {
 }
 
 async function handleCameraSwitch() {
+  state.calibrated = false;
   state.settings.deviceId = els.cameraSelect.value;
   saveSettings();
   els.cameraSelect.blur();
@@ -542,7 +567,7 @@ function setupCanvasInteractions() {
       const dy = pt.y - state.dragStartNorm.y;
       state.settings.panX = Math.max(-0.45, Math.min(0.45, state.dragStartPan.x + dx));
       state.settings.panY = Math.max(-0.45, Math.min(0.45, state.dragStartPan.y + dy));
-      tracker.setOrientation({ panX: state.settings.panX, panY: state.settings.panY });
+      applyTrackerOrientation({ panX: state.settings.panX, panY: state.settings.panY });
       return;
     }
 
@@ -613,8 +638,20 @@ function renderLoop() {
       els.canvas.width = frame.width;
       els.canvas.height = frame.height;
     }
-    els.handsReadout.textContent = `Hands detected: ${frame.hands.length} · ${frame.fps} fps`;
+    els.handsReadout.textContent = `Hands detected: ${frame.hands.length} · ${frame.fps} tracking fps`;
   }
+
+  const hint = cameraGuidance({
+    running: tracker.isRunning,
+    modelReady: Boolean(tracker.handLandmarker),
+    calibrated: state.calibrated,
+    hands: frame?.hands || [],
+    fps: frame?.fps || 0,
+    ageMs: frame ? performance.now() - frame.ts : 0,
+    zoom: state.settings.zoom,
+  });
+  els.cameraGuidance.textContent = hint.text;
+  els.cameraGuidance.dataset.state = hint.state;
 
   resolvePendingEvals(performance.now());
   drawScene(frame);
@@ -710,9 +747,13 @@ function resolvePendingEvals(now) {
       continue;
     }
     if (now >= job.deadline) {
-      const camPred = tracker.isRunning
-        ? tracker.predictFingerInWindow(job.code, job.t0 - CAM_LOOKBACK_MS, job.deadline)
-        : { status: 'unknown', reason: 'Camera off' };
+      const camPred = !tracker.isRunning
+        ? { status: 'unknown', reason: 'Camera off' }
+        : !state.calibrated
+          ? { status: 'unknown', reason: 'Check calibration and confirm Grid aligned before finger scoring' }
+          : job.trackingRevision !== tracker.revision
+            ? { status: 'unknown', reason: 'Camera view or grid changed during this press; try again' }
+            : tracker.predictFingerInWindow(job.code, job.startTs, job.endTs, job.targetTs);
       commitEvaluation(job, camPred);
     } else {
       remaining.push(job);
@@ -1113,6 +1154,7 @@ function setMode(modeId, customPrompt = null) {
 
   state.promptGeneration += 1;
   state.pendingEvals = [];
+  state.lastKeyCameraTs = null;
   state.cursor = 0;
   state.currentCharErrored = false;
   state.results = [];
@@ -1352,7 +1394,7 @@ function handleKeyDown(ev) {
       if (res.shouldSwapHands) {
         state.settings.swapHands = !state.settings.swapHands;
         els.toggleSwapHands.checked = state.settings.swapHands;
-        tracker.setOrientation({ swapHands: state.settings.swapHands });
+        applyTrackerOrientation({ swapHands: state.settings.swapHands });
         saveSettings();
       }
       state.corners = res.corners;
@@ -1382,8 +1424,10 @@ function handleKeyDown(ev) {
   }
 
   if (ev.key === 'Backspace') {
+    ev.preventDefault();
     if (state.mode === 'sandbox') {
-      state.results.pop();
+      const removed = state.results.pop();
+      state.pendingEvals = state.pendingEvals.filter((job) => job.resultRef !== removed);
       renderPrompt();
       return;
     }
@@ -1394,6 +1438,7 @@ function handleKeyDown(ev) {
       delete state.results[state.cursor];
       state.currentCharErrored = false;
     }
+    state.pendingEvals = state.pendingEvals.filter((job) => job.resultIdx < state.cursor);
     renderPrompt();
     highlightTargetKey();
     return;
@@ -1401,6 +1446,8 @@ function handleKeyDown(ev) {
 
   const keyInfo = KEYS[ev.code];
   if (!keyInfo) return;
+  if (state.calibMode) return;
+  if (state.mode !== 'sandbox' && state.cursor >= state.targetText.length) return;
 
   // In Anchor Drill mode, ignore the anchor key itself so holding it doesn't count as a typo
   if (state.mode === 'anchor') {
@@ -1417,6 +1464,15 @@ function handleKeyDown(ev) {
   }
 
   const now = performance.now();
+  const targetTs = now + state.settings.cameraDelayMs;
+  const previousTargetTs = state.lastKeyCameraTs;
+  // A camera frame belongs to the nearest key event, including mistyped keys.
+  // Do not let a later press contaminate an earlier press's look-ahead window.
+  if (previousTargetTs !== null) {
+    const boundary = (previousTargetTs + targetTs) / 2;
+    for (const pending of state.pendingEvals) pending.endTs = Math.min(pending.endTs, boundary);
+  }
+  state.lastKeyCameraTs = targetTs;
   const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts);
 
   // Anchor enforcement check
@@ -1444,12 +1500,15 @@ function handleKeyDown(ev) {
       resultIdx,
       resultRef,
       t0: now,
-      deadline: now + CAM_LOOKAHEAD_MS,
+      targetTs,
+      startTs: Math.max(targetTs - CAM_WINDOW_MS, previousTargetTs === null ? -Infinity : (previousTargetTs + targetTs) / 2),
+      endTs: targetTs + CAM_WINDOW_MS,
+      deadline: now + Math.max(state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS),
+      trackingRevision: tracker.revision,
     };
 
     if (tracker.isRunning) {
-      // Queue look-ahead evaluation so iPad/Iriun camera latency (~80-180ms)
-      // catches the fingertip landing on the keycap without slowing down typing.
+      // Delay only finger feedback; the key event advances practice immediately.
       state.pendingEvals.push(job);
       const preliminaryCam = { status: 'unknown', reason: 'Checking camera…' };
       updateSignalChips(preliminaryCam, timingPred);
@@ -1461,7 +1520,7 @@ function handleKeyDown(ev) {
       els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
       els.feedbackTitle.textContent =
         anchorLiftedMsg || timingPred?.message || `Pressed ${keyInfo.label}`;
-      els.feedbackMeta.textContent = 'Waiting for camera frame to verify finger…';
+      els.feedbackMeta.textContent = `Checking cached frames around this press (about ${((job.deadline - now) / 1000).toFixed(1)}s)…`;
       els.feedbackConfidence.textContent = 'Tracking…';
       return;
     }
@@ -1501,7 +1560,7 @@ function handleKeyDown(ev) {
         state.cursor = state.targetText.length;
       }
       state.currentCharErrored = false;
-      const cameraPred = tracker.isRunning
+      const cameraPred = tracker.isRunning && state.calibrated
         ? tracker.predictFingerForKey(ev.code)
         : { status: 'unknown', reason: 'Camera off' };
       updateSignalChips(cameraPred, timingPred);
@@ -1517,7 +1576,7 @@ function handleKeyDown(ev) {
     } else {
       // Wrong key: stay on the current character so the rest of the sentence never shifts out of sync
       state.currentCharErrored = true;
-      const cameraPred = tracker.isRunning
+      const cameraPred = tracker.isRunning && state.calibrated
         ? tracker.predictFingerForKey(ev.code)
         : { status: 'unknown', reason: 'Camera off' };
       updateSignalChips(cameraPred, timingPred);
@@ -1543,7 +1602,7 @@ function handleKeyDown(ev) {
         ) {
           setMode(state.mode);
         }
-      }, 700);
+      }, Math.max(700, state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS) + 100);
     }
   }
 
@@ -1585,7 +1644,7 @@ function init() {
   els.toggleSwapHands.checked = state.settings.swapHands;
   els.toggleShowGrid.checked = state.settings.showGrid;
   syncViewControls();
-  tracker.setOrientation({
+  applyTrackerOrientation({
     mirrorX: state.settings.mirrorX,
     rotation: state.settings.rotation,
     zoom: state.settings.zoom,
@@ -1608,23 +1667,46 @@ function init() {
     populateCameraList();
   });
   els.cameraSelect.addEventListener('change', handleCameraSwitch);
+  els.cameraDelay.value = String(state.settings.cameraDelayMs);
+  els.cameraDelay.addEventListener('change', () => {
+    state.settings.cameraDelayMs = Math.max(0, Math.min(1500, Number(els.cameraDelay.value) || 0));
+    els.cameraDelay.value = String(state.settings.cameraDelayMs);
+    tracker.resetTracking();
+    state.lastKeyCameraTs = null;
+    saveSettings();
+    els.cameraDelay.blur();
+  });
+  els.analysisWait.value = String(state.settings.analysisWaitMs);
+  els.analysisWait.addEventListener('change', () => {
+    state.settings.analysisWaitMs = Math.max(250, Math.min(2000, Number(els.analysisWait.value) || 1000));
+    els.analysisWait.value = String(state.settings.analysisWaitMs);
+    saveSettings();
+    els.analysisWait.blur();
+  });
+  els.confirmGridBtn.addEventListener('click', () => {
+    if (tracker.isRunning && state.H_imgToKey) {
+      tracker.resetTracking();
+      state.calibrated = true;
+    }
+    els.confirmGridBtn.blur();
+  });
 
   els.rotateBtn.addEventListener('click', () => {
     state.settings.rotation = (state.settings.rotation + 90) % 360;
-    tracker.setOrientation({ rotation: state.settings.rotation });
+    applyTrackerOrientation({ rotation: state.settings.rotation });
     syncViewControls();
     saveSettings();
     els.rotateBtn.blur();
   });
   els.toggleMirror.addEventListener('change', () => {
     state.settings.mirrorX = els.toggleMirror.checked;
-    tracker.setOrientation({ mirrorX: state.settings.mirrorX });
+    applyTrackerOrientation({ mirrorX: state.settings.mirrorX });
     saveSettings();
     els.toggleMirror.blur();
   });
   els.toggleSwapHands.addEventListener('change', () => {
     state.settings.swapHands = els.toggleSwapHands.checked;
-    tracker.setOrientation({ swapHands: state.settings.swapHands });
+    applyTrackerOrientation({ swapHands: state.settings.swapHands });
     saveSettings();
     els.toggleSwapHands.blur();
   });
@@ -1636,7 +1718,7 @@ function init() {
   els.zoomSlider.addEventListener('input', () => {
     state.settings.zoom = Number(els.zoomSlider.value);
     els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
-    tracker.setOrientation({ zoom: state.settings.zoom });
+    applyTrackerOrientation({ zoom: state.settings.zoom });
   });
   els.zoomSlider.addEventListener('change', () => {
     saveSettings();
@@ -1647,7 +1729,7 @@ function init() {
     state.settings.zoom = 1.0;
     state.settings.panX = 0;
     state.settings.panY = 0;
-    tracker.setOrientation({ rotation: 0, zoom: 1.0, panX: 0, panY: 0 });
+    applyTrackerOrientation({ rotation: 0, zoom: 1.0, panX: 0, panY: 0 });
     syncViewControls();
     saveSettings();
     els.resetViewBtn.blur();
@@ -1693,6 +1775,7 @@ function init() {
     state.corners = DEFAULT_CORNERS.map((p) => ({ ...p }));
     recomputeHomographies();
     saveCorners();
+    state.calibrated = false;
     els.resetCornersBtn.blur();
   });
 

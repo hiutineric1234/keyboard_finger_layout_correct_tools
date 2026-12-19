@@ -1080,3 +1080,30 @@ code {
     width: 160px;
   }
 }
+.recognition-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 8px;
+  font-size: 12px;
+}
+.recognition-controls input {
+  width: 76px;
+  padding: 6px;
+  color: inherit;
+  background: #111827;
+  border: 1px solid #334155;
+  border-radius: 6px;
+}
+.recognition-controls span { color: #94a3b8; }
+.camera-guidance {
+  padding: 10px 12px;
+  margin: 8px 0 12px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.camera-guidance[data-state="warn"] { color: #fcd34d; border-color: #785a20; }
+.camera-guidance[data-state="ok"] { color: #86efac; border-color: #166534; }
