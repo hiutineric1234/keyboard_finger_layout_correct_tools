@@ -1,0 +1,2826 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>倉頡練習 V2 · 逐字計時</title>
+<style>
+:root{
+  --bg:#f6f5ee;
+  --surface:#ffffff;
+  --surface-soft:#f5f7ef;
+  --surface-warm:#fff8da;
+  --ink:#20352b;
+  --muted:#64746a;
+  --accent:#244f3e;
+  --accent-soft:#466d51;
+  --olive:#67754b;
+  --border:#dde1d3;
+  --border-strong:#bdc8b9;
+  --highlight:#f7df6c;
+  --ok-bg:#e8f3ea;
+  --ok-border:#9bc4a4;
+  --ok-ink:#1f5132;
+  --warn-bg:#fff5db;
+  --warn-border:#e3c168;
+  --warn-ink:#7a5407;
+  --err-bg:#fdeceb;
+  --err-border:#e4a199;
+  --err-ink:#8d2b22;
+  --shadow:0 8px 24px rgba(37,60,37,.06);
+  font-family:system-ui,'Microsoft JhengHei',sans-serif;
+  color:var(--ink);
+  background:var(--bg);
+}
+*{box-sizing:border-box}
+body{margin:0;line-height:1.5;transition:background-color .2s}
+main{max-width:780px;margin:auto;padding:32px 20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px;flex-wrap:wrap;transition:opacity .2s}
+h1{font-size:25px;margin:4px 0;line-height:1.25}
+h2,h3{line-height:1.3}
+small,.muted{color:var(--muted)}
+.tag{font-size:12px;letter-spacing:.1em;color:var(--olive);font-weight:600}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:24px;margin:16px 0;box-shadow:var(--shadow)}
+label{display:block;font-size:14px;margin-bottom:8px;font-weight:500}
+textarea,input,select,button{font:inherit}
+textarea,input,select{border:1px solid var(--border-strong);border-radius:10px;padding:11px 12px;background:#fff;color:inherit;transition:border-color .15s,box-shadow .15s}
+textarea{width:100%;min-height:76px;resize:vertical;line-height:1.6}
+button{cursor:pointer;border:1px solid #c6d0bd;border-radius:10px;padding:10px 16px;background:var(--surface-soft);color:inherit;transition:background-color .15s,border-color .15s,transform .1s,opacity .15s}
+button:hover:not(:disabled){background:#ecf0e3;border-color:#aebba7}
+button:active:not(:disabled){transform:translateY(1px)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:500}
+button.primary:hover:not(:disabled){background:#1d4233;border-color:#1d4233}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{
+  outline:2px solid var(--accent-soft);
+  outline-offset:2px;
+}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.controls{margin-top:12px}
+.tabular{font-variant-numeric:tabular-nums}
+
+/* Daily micro-goal bar */
+.daily-bar{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:13px 15px;margin-bottom:16px}
+.daily-bar.done{background:linear-gradient(135deg,#f6f9e6,#e8f3ea);border-color:var(--ok-border)}
+.daily-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.daily-title{font-size:14px;font-weight:600}
+.daily-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.daily-date{padding:4px 7px;font-size:12px;border-radius:8px}
+.daily-bar progress{height:7px}
+.daily-sub{font-size:12px;color:var(--muted);margin-top:5px}
+.daily-micros{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.micro-chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 9px;font-size:12px;border:1px solid var(--border);background:#fff;color:var(--muted)}
+.micro-chip.done{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-ink);font-weight:600}
+
+/* Quick sprint chips & focus toggles */
+.sprint-strip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.sprint-label{font-size:12px;color:var(--muted);font-weight:500}
+.chip-btn{padding:6px 12px;font-size:13px;border-radius:999px;background:#fff;border:1px solid var(--border-strong);font-weight:500}
+.chip-btn:hover:not(:disabled){background:var(--surface-warm);border-color:#d8c468}
+.focus-strip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #ecefe6}
+.toggle-pill{padding:5px 11px;font-size:12px;border-radius:999px;background:var(--surface-soft);border:1px solid var(--border-strong);color:var(--muted)}
+.toggle-pill[aria-pressed="true"]{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-ink);font-weight:600}
+
+/* Setup prompt meta */
+.prompt-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:500;border:1px solid var(--border);background:var(--surface-soft);color:var(--muted)}
+.pill.eligible{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-ink)}
+.pill.warn{background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn-ink)}
+
+/* Cangjie radical cheat card */
+.radical-details{margin-top:14px}
+.radical-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.rad-group{border:1px solid var(--border);border-radius:12px;padding:10px 12px;text-align:left}
+.rad-group.g-phil{background:#f9f8eb;border-color:#e5deb8}
+.rad-group.g-stroke{background:#f3f8f4;border-color:#c6decb}
+.rad-group.g-body{background:#fdf5f2;border-color:#ebd0c6}
+.rad-group.g-shape{background:#f3f6fb;border-color:#cdd8ea}
+.rad-group-title{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:7px}
+.rad-keys{display:flex;flex-wrap:wrap;gap:5px}
+.rad-key{display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.88);border:1px solid rgba(32,53,43,.12);border-radius:7px;padding:3px 7px;font-size:13px}
+.rad-key b{font-size:12px;color:var(--accent)}
+
+/* Practice view */
+.practice{text-align:center}
+.practice-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.practice-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.phase-badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--muted)}
+.phase-badge.prep{background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn-ink)}
+.phase-badge.live{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-ink)}
+.combo-badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;background:#fff4be;border:1px solid #e2c557;color:#6c4e04;animation:pop .25s ease-out}
+.timers{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+.timers strong{color:var(--ink);font-weight:600}
+progress{width:100%;accent-color:var(--accent-soft);height:8px;border-radius:999px}
+.target{font-size:clamp(76px,17vw,112px);line-height:1.35;font-weight:600;margin:12px 0 8px}
+.target.step-in{animation:stepIn .18s ease-out}
+@keyframes stepIn{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+.sentence{font-size:21px;line-height:1.85;letter-spacing:.14em;word-break:break-all;min-height:38px}
+.sentence span{padding:1px 2px;border-radius:4px}
+.sentence span.done{color:#849785}
+.sentence span.current{background:var(--highlight);color:var(--ink);font-weight:600}
+.sentence span.skipped-char{text-decoration:line-through;color:#9aa69d}
+.sentence span.zen-ellipsis{color:#9ca89f;letter-spacing:0;padding:0 4px}
+#entry{width:100%;max-width:420px;text-align:center;font-size:26px;margin:18px 0 8px}
+#entry.shake{animation:shake .28s ease-in-out}
+@keyframes shake{
+  0%,100%{transform:translateX(0)}
+  25%{transform:translateX(-6px)}
+  55%{transform:translateX(6px)}
+  80%{transform:translateX(-3px)}
+}
+#status{min-height:28px;font-size:14px;display:inline-flex;align-items:center;justify-content:center;padding:5px 12px;border-radius:10px;margin:4px auto 6px;transition:background-color .15s,color .15s}
+#status.status-ok{background:var(--ok-bg);color:var(--ok-ink)}
+#status.status-warn{background:var(--warn-bg);color:var(--warn-ink)}
+#status.status-error{background:var(--err-bg);color:var(--err-ink)}
+.stuck-nudge{background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-ink);border-radius:12px;padding:9px 14px;font-size:13px;margin:8px auto;max-width:480px}
+#skip.skip-highlight{background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn-ink);font-weight:600}
+.prep-actions{margin:10px 0 6px}
+.peek-note-box{margin:8px auto;max-width:420px;background:var(--surface-warm);border:1px solid #e3c957;border-radius:12px;padding:8px 14px;font-size:14px}
+.fc-chips{display:flex;justify-content:center;align-items:center;gap:7px;flex-wrap:wrap}
+.fc-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid var(--border);font-size:14px;font-weight:600}
+.fc-pos{font-size:11px;opacity:.72;font-weight:700}
+.fc-rad{font-size:16px;line-height:1}
+.fc-key{font-size:12px;opacity:.88;letter-spacing:.04em}
+.fc-1{background:#fdebe8;border-color:#e5a49a;color:#9c2519}
+.fc-2{background:#fff2db;border-color:#e6bc70;color:#8a4b06}
+.fc-3{background:#e6f4ea;border-color:#95c6a3;color:#1a5930}
+.fc-4{background:#e7f1fc;border-color:#99bde6;color:#154c8a}
+.fc-5{background:#f2eafc;border-color:#c4a4e8;color:#592b8c}
+.note-code-preview{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.note-code-preview .fc-chip{padding:3px 8px;font-size:13px}
+.note-code-preview .fc-rad{font-size:14px}
+.kbd-legend{display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:6px 0 8px}
+.kbd-legend span{display:inline-flex;align-items:center;gap:5px}
+.kbd-swatch{width:11px;height:11px;border-radius:3px;display:inline-block;border:1px solid var(--border-strong)}
+.kbd-swatch.left{background:#eef5ef;border-color:#b7d1bc}
+.kbd-swatch.right{background:#edf4fb;border-color:#b6cde6}
+.qwerty-kbd{display:flex;flex-direction:column;gap:6px;margin:10px auto 6px;max-width:560px;width:100%;user-select:none}
+.kbd-row{display:flex;gap:5px;justify-content:center}
+.kbd-row.r1{padding-left:3.5%}
+.kbd-row.r2{padding-left:8.5%;padding-right:8.5%}
+.kbd-key{flex:1;min-width:0;max-width:50px;padding:6px 2px 7px;border-radius:9px;border:1px solid var(--border-strong);background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;position:relative;transition:transform .08s,background-color .1s,border-color .1s,box-shadow .1s}
+button.kbd-key{cursor:pointer}
+button.kbd-key:hover:not(:disabled){transform:translateY(-1px);border-color:var(--accent)}
+.kbd-key.kbd-left{background:#f1f7f2;border-color:#c6d9c9}
+.kbd-key.kbd-right{background:#eff5fc;border-color:#c3d6ec}
+.kbd-key.kbd-split{margin-left:8px}
+.kbd-key .k-lat{font-size:10px;font-weight:700;color:var(--muted);line-height:1}
+.kbd-key .k-rad{font-size:15px;font-weight:600;color:var(--ink);line-height:1.15}
+.kbd-key.kbd-anchor::after{content:'';position:absolute;bottom:3px;width:12px;height:2px;border-radius:2px;background:var(--accent-soft);opacity:.75}
+.kbd-key.kbd-weak{border-color:#df9f32;box-shadow:inset 0 0 0 1px #efc36a}
+.kbd-key.kbd-z{opacity:.55;cursor:default}
+.kbd-key.pressed{background:var(--highlight)!important;border-color:#caa320!important;transform:translateY(1px) scale(.97);box-shadow:0 0 0 2px rgba(247,223,108,.65)}
+.practice-tools{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 4px}
+.practice-secondary{transition:opacity .2s}
+
+/* Zen active mode during practice */
+body.zen-active{background:#f2f1e8}
+body.zen-active header,body.zen-active footer{opacity:.22}
+body.zen-active .practice-secondary{opacity:.58}
+body.zen-active .practice-secondary:hover,body.zen-active .practice-secondary:focus-within{opacity:1}
+
+/* Results & Heatmap */
+.results-top-bar{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.next-prompt-corner{flex:1;min-width:240px;max-width:460px;margin-left:auto;text-align:right}
+.next-prompt-row{display:flex;gap:8px;align-items:center}
+#nextPromptInput{flex:1;min-width:0;padding:9px 11px;font-size:14px}
+#startNextBtn,#copyTop{white-space:nowrap;padding:9px 14px;font-size:14px}
+#nextPromptHint{display:block;margin-top:4px;font-size:12px}
+.reward{text-align:center;background:linear-gradient(135deg,#fff6c9,#e4f2e4);border-radius:16px;padding:22px;margin-bottom:20px}
+.reward-icon{font-size:38px;line-height:1}
+.reward h2{margin:8px 0}
+.badge{display:inline-block;background:#fff7d1;border:1px solid #e3c957;border-radius:30px;padding:5px 12px;font-size:13px;font-weight:500}
+.reward p{margin:8px 0}
+.reward-milestones{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:10px}
+.milestone-pill{display:inline-flex;align-items:center;gap:5px;background:#fff;border:1px solid var(--ok-border);color:var(--ok-ink);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:600}
+.milestone-pill.ach{background:#fff8d4;border-color:#dfc14e;color:#664903}
+.heatmap{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}
+.tile{min-width:56px;padding:8px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);text-align:center;display:flex;flex-direction:column;align-items:center;gap:2px;position:relative}
+.tile:hover:not(:disabled){border-color:var(--accent-soft);transform:translateY(-1px)}
+.tile.selected{box-shadow:0 0 0 2px var(--accent)}
+.tile-char{font-size:21px;font-weight:600;line-height:1.2}
+.tile-time{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tile-err{font-size:10px;color:var(--err-ink);font-weight:600}
+.tile-note-dot{position:absolute;top:3px;right:5px;font-size:10px;color:var(--accent)}
+.tile.fast{background:var(--ok-bg);border-color:var(--ok-border)}
+.tile.fast .tile-time{color:var(--ok-ink)}
+.tile.normal{background:#f9faf4;border-color:var(--border)}
+.tile.slow{background:var(--warn-bg);border-color:var(--warn-border)}
+.tile.slow .tile-time{color:var(--warn-ink)}
+.tile.skipped{background:#f1f2ee;border-style:dashed;border-color:#c9cfc6;color:#89948c}
+.tile.skipped .tile-char{text-decoration:line-through}
+.heatmap-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:8px;align-items:center}
+.heatmap-legend span{display:inline-flex;align-items:center;gap:5px}
+.dot{width:10px;height:10px;border-radius:3px;display:inline-block;border:1px solid var(--border)}
+.dot.fast{background:var(--ok-bg);border-color:var(--ok-border)}
+.dot.normal{background:#f9faf4}
+.dot.slow{background:var(--warn-bg);border-color:var(--warn-border)}
+.dot.skipped{background:#f1f2ee;border-style:dashed}
+
+/* Inline personal character note editor */
+.note-editor{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin:10px 0 14px}
+.note-editor-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:14px}
+.note-editor-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.note-editor-row input{flex:1;min-width:190px;padding:8px 11px;font-size:14px}
+.note-editor-row button{padding:8px 13px;font-size:13px}
+
+/* 30s Breathing micro-break */
+.breathe-box{background:linear-gradient(135deg,#eef6f0,#f9f7e8);border:1px solid var(--ok-border);border-radius:16px;padding:18px;margin:14px 0;text-align:center}
+.breathe-orb{width:76px;height:76px;margin:8px auto 10px;border-radius:50%;background:rgba(70,109,81,.18);border:2px solid var(--accent-soft);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;transition:transform 1s ease-in-out,background-color 1s ease-in-out}
+.breathe-orb.inhale{transform:scale(1.18);background:rgba(70,109,81,.28)}
+.breathe-orb.hold{transform:scale(1.18);background:rgba(247,223,108,.35)}
+.breathe-orb.exhale{transform:scale(.95);background:rgba(70,109,81,.12)}
+
+.check{display:flex;align-items:center;gap:8px;font-size:14px;margin:14px 0;font-weight:400;cursor:pointer}
+.check input{width:18px;height:18px;cursor:pointer}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:18px 0;gap:12px;text-align:center}
+.stats>div{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:14px 10px}
+.stats strong{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+
+table{width:100%;border-collapse:collapse;text-align:left;margin:16px 0}
+th,td{padding:10px 8px;border-bottom:1px solid #e4e8df;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--muted);font-size:13px}
+tr.row-warn{background:#fffaf0}
+tr.row-skip{background:#f7f8f5;color:#727e76}
+.time-cell{display:flex;align-items:center;gap:8px}
+.time-bar-wrap{flex:1;max-width:90px;height:6px;background:#ecefe6;border-radius:999px;overflow:hidden}
+.time-bar{height:100%;background:var(--accent-soft);border-radius:999px}
+tr.row-warn .time-bar{background:#d49b35}
+tr.row-skip .time-bar{background:#b5bdb5}
+#report{width:100%;font:14px system-ui,'Microsoft JhengHei',sans-serif;min-height:150px;margin-top:14px;background:#fbfcf8}
+
+/* Ranking, 5-round window & weak chars */
+.rank-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.xp-track{margin:12px 0 6px}
+.window-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0 14px}
+.slot{border:1px dashed var(--border-strong);border-radius:12px;padding:8px 7px;background:#fafbf7;font-size:12px;text-align:center;color:var(--muted)}
+.slot.filled{border-style:solid;border-color:var(--ok-border);background:#f4faf5;color:var(--ink)}
+.slot.has-skip{border-style:solid;border-color:var(--warn-border);background:#fff9eb}
+.slot strong{display:block;font-size:14px;font-variant-numeric:tabular-nums;margin-bottom:2px}
+.slot small{display:block;font-size:11px;line-height:1.35}
+.weak-box{margin:18px 0;padding:16px;border-radius:16px;background:var(--surface-soft);border:1px solid var(--border)}
+.weak-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.weak-head h3{margin:0;font-size:16px}
+.weak-chips{display:flex;flex-wrap:wrap;gap:8px}
+.weak-chip{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:6px 10px;font-size:13px}
+.weak-chip:hover:not(:disabled){border-color:var(--accent-soft)}
+.weak-chip.selected{box-shadow:0 0 0 2px var(--accent)}
+.weak-chip strong{font-size:18px;line-height:1}
+.weak-chip span{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+/* Estimated vocabulary & achievements */
+.vocab-box,.ach-box{margin:18px 0;padding:16px;border-radius:16px;background:var(--surface-soft);border:1px solid var(--border)}
+.vocab-head,.ach-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.vocab-head h3,.ach-head h3{margin:0;font-size:16px}
+.vocab-big{font-size:26px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums;margin-right:8px}
+.vocab-sub{font-size:13px;color:var(--muted);margin:8px 0 4px}
+.vocab-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.v-chip{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:4px 8px;border-radius:9px;font-size:15px;font-weight:600;border:1px solid var(--border)}
+.v-chip.fluent{background:#244f3e;color:#fff;border-color:#244f3e}
+.v-chip.learned{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--ok-border)}
+.v-chip.learning{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn-border)}
+.ach-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:10px}
+.ach-card{border-radius:13px;padding:11px 12px;border:1px solid var(--border);background:#fff;display:flex;flex-direction:column;gap:4px}
+.ach-card.unlocked{background:linear-gradient(135deg,#fffce8,#eff7ef);border-color:#d8c668}
+.ach-card.locked{background:#fafbf7;opacity:.82}
+.ach-top{display:flex;align-items:center;gap:7px}
+.ach-icon{font-size:20px;line-height:1}
+.ach-card.locked .ach-icon{filter:grayscale(1);opacity:.65}
+.ach-name{font-size:14px;font-weight:600;color:var(--ink)}
+.ach-desc{font-size:12px;color:var(--muted);line-height:1.4;flex:1}
+.ach-status{font-size:11px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+.ach-card.unlocked .ach-status{color:var(--ok-ink)}
+.ach-card.locked .ach-status{color:var(--muted)}
+
+.table-scroll{overflow-x:auto}
+.row-current{background:#fff7d1}
+.history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:20px}
+.history-prompt{display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.hint-tag{display:inline-block;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:11px;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-ink);vertical-align:middle}
+.mini-btn{padding:4px 10px;font-size:12px;border-radius:8px}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:500;padding:4px 0}
+.backup-box{margin-top:16px;padding-top:12px;border-top:1px solid #e7ebe0}
+.backup-msg{font-size:13px;margin-top:8px;min-height:20px}
+.backup-msg.ok{color:var(--ok-ink)}
+.backup-msg.err{color:var(--err-ink)}
+
+#confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:10}
+#confetti i{position:absolute;top:-20px;width:9px;height:15px;animation:fall 1.6s ease-in forwards}
+@keyframes fall{to{transform:translate(var(--drift),105vh) rotate(500deg);opacity:0}}
+.pop{animation:pop .45s ease-out}
+@keyframes pop{from{transform:scale(.95);opacity:.4}to{transform:scale(1);opacity:1}}
+[hidden]{display:none!important}
+footer{font-size:12px;line-height:1.8;color:var(--muted);margin:20px 3px;transition:opacity .2s}
+
+@media(prefers-reduced-motion:reduce){
+  #confetti{display:none}
+  .pop,.target.step-in,#entry.shake,.combo-badge{animation:none}
+  button,.breathe-orb,.kbd-key{transition:none}
+  .kbd-key.pressed{transform:none}
+  .breathe-orb.inhale,.breathe-orb.hold,.breathe-orb.exhale{transform:none}
+}
+@media(max-width:560px){
+  main{padding:20px 12px}
+  .card{padding:18px}
+  .stats{grid-template-columns:1fr;gap:8px}
+  .window-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .radical-grid{grid-template-columns:1fr}
+  .time-bar-wrap{display:none}
+  .history-prompt{max-width:130px}
+  .next-prompt-corner{max-width:100%;margin-left:0;text-align:left}
+  .kbd-row{gap:3px}
+  .kbd-key{padding:5px 1px 6px;border-radius:7px}
+  .kbd-key.kbd-split{margin-left:4px}
+  .kbd-key .k-lat{font-size:9px}
+  .kbd-key .k-rad{font-size:13px}
+}
+</style>
+</head>
+<body>
+<div id="confetti" aria-hidden="true"></div>
+<main>
+  <header>
+    <div>
+      <div class="tag"><a href="../index.html">← FingerSense 指法練習</a> / CANGJIE PRACTICE / V2</div>
+      <h1>倉頡逐字練習</h1>
+    </div>
+    <small>考前衝刺・專注友善・字庫成就</small>
+  </header>
+
+  <section class="card" id="setup">
+    <div class="daily-bar" id="dailyGoalBar">
+      <div class="daily-head">
+        <span class="daily-title tabular" id="dailySummary">今日衝刺：0 字（0 輪）</span>
+        <div class="daily-meta">
+          <span class="pill warn tabular" id="examCountdownPill">距離 12/23 考試剩 6 天</span>
+          <span class="pill" id="streakPill">今天開始就很好</span>
+          <input type="date" id="examDateInput" class="daily-date" aria-label="設定考試日期" title="可修改或清除考試日期">
+        </div>
+      </div>
+      <progress id="dailyProgress" value="0" max="15" aria-label="今日衝刺階梯進度"></progress>
+      <div class="daily-sub tabular" id="dailyNextTier"></div>
+      <div class="daily-micros" id="dailyMicroList" aria-label="今日限定微成就"></div>
+    </div>
+
+    <div class="sprint-strip" id="quickSprints">
+      <span class="sprint-label">一鍵開始（免思考）：</span>
+      <button type="button" class="chip-btn" id="quickWarmup">⚡ 5字熱身</button>
+      <button type="button" class="chip-btn" id="quickRank">🎯 段位評定</button>
+      <button type="button" class="chip-btn" id="quickWeak">🧩 弱字閃電</button>
+      <button type="button" class="chip-btn" id="quickRightHand">🖐️ 右手特訓</button>
+    </div>
+
+    <label for="prompt">今輪題目 · 可以自行修改</label>
+    <textarea id="prompt" maxlength="300">完成檢查後安排同事點算貨物並記錄</textarea>
+    <div class="prompt-meta">
+      <span class="muted tabular" id="promptCount"></span>
+      <span class="pill" id="promptEligibility"></span>
+    </div>
+    <div class="row controls">
+      <select id="category" aria-label="題目類型">
+        <option value="rank">段位評定句</option>
+        <option value="short">倉務短句</option>
+        <option value="weak">易卡字特訓</option>
+        <option value="long">較長句子</option>
+      </select>
+      <button id="random">自動換一題</button>
+      <button class="primary" id="start">開始練習</button>
+    </div>
+
+    <div class="focus-strip" id="focusToggles" aria-label="專注與減壓設定">
+      <span class="sprint-label">專注輔助：</span>
+      <button type="button" class="toggle-pill" data-pref="hideClock" aria-pressed="false">隱藏計時</button>
+      <button type="button" class="toggle-pill" data-pref="zenMode" aria-pressed="false">極簡專注</button>
+      <button type="button" class="toggle-pill" data-pref="sound" aria-pressed="true">柔和音效</button>
+      <button type="button" class="toggle-pill" data-pref="stuckNudge" aria-pressed="true">卡住提醒</button>
+      <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
+    </div>
+
+    <details class="radical-details" id="setupKeyboardDetails">
+      <summary>鍵位練習鍵盤（點擊任何按鍵，如 C 金，即刻專練 6 字）</summary>
+      <div class="kbd-legend">
+        <span><i class="kbd-swatch left"></i>左手區（WASD 側）· 基準 F</span>
+        <span><i class="kbd-swatch right"></i>右手區（滑鼠手）· 基準 J</span>
+      </div>
+      <div id="setupKeyboard"></div>
+      <small class="muted" id="setupKeyNote" hidden></small>
+    </details>
+
+    <details class="radical-details">
+      <summary>倉頡字根速查卡（按四類分色）</summary>
+      <div id="setupRadicals"></div>
+    </details>
+
+    <p class="muted" style="font-size:13px;margin-bottom:0">按開始後，先在輸入框切換到倉頡，再按 Enter 或點擊開始計時。準備期間不計時、不記錯。</p>
+  </section>
+
+  <section class="card practice" id="practice" hidden>
+    <div class="practice-top">
+      <div class="practice-meta">
+        <span class="phase-badge prep" id="phaseBadge">準備階段</span>
+        <small id="position" class="tabular"></small>
+        <span class="combo-badge tabular" id="comboBadge" hidden></span>
+      </div>
+      <div class="timers tabular">
+        <span id="clockWrap">總計 <strong id="clock">尚未計時</strong></span>
+        <span id="wordClockWrap" hidden>本字 <strong id="wordClock">0.0 秒</strong></span>
+        <span id="clockHiddenNote" hidden>計時隱藏中（背景記錄）</span>
+      </div>
+    </div>
+    <progress id="progress" value="0" max="9"></progress>
+    <div class="target" id="target"></div>
+    <div class="sentence" id="sentence"></div>
+    <input id="entry" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="用倉頡輸入上方的字" placeholder="切換倉頡後按 Enter">
+    <div><div id="status" role="status" aria-live="polite">先切換到中文倉頡；可以試打，清空輸入框後按 Enter 開始。準備期間不計時。</div></div>
+    <div class="stuck-nudge" id="stuckNudge" hidden>卡住了嗎？深呼吸一下——按 Esc 先跳過保持節奏，之後弱字特訓再練！</div>
+    <div class="peek-note-box" id="peekNoteBox" hidden></div>
+    <div id="practiceKeyboard"></div>
+    <div class="prep-actions" id="prepActions">
+      <button class="primary" id="beginBtn">準備好了，開始計時（Enter）</button>
+    </div>
+    <div class="practice-tools practice-secondary">
+      <button type="button" class="toggle-pill" id="peekNoteBtn" hidden>偷看我的筆記（標記提示）</button>
+      <button type="button" class="toggle-pill" id="toggleRadicalPractice" aria-pressed="false">字根速查（標記提示）</button>
+      <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
+      <button type="button" class="toggle-pill" data-pref="hideClock" aria-pressed="false">隱藏計時</button>
+      <button type="button" class="toggle-pill" data-pref="zenMode" aria-pressed="false">極簡專注</button>
+      <button type="button" class="toggle-pill" data-pref="sound" aria-pressed="true">柔和音效</button>
+    </div>
+    <div id="practiceRadicals" hidden></div>
+    <label class="check practice-secondary" style="justify-content:center"><input type="checkbox" id="practiceHint">今輪有用字碼提示</label>
+    <div class="row practice-secondary" style="justify-content:center">
+      <button id="skip">跳過這個字（Esc）</button>
+      <button id="cancel">結束這輪</button>
+    </div>
+    <p class="muted practice-secondary" style="font-size:12px;margin-bottom:0">選字期間先按 Esc 取消選字，再按一次 Esc 跳過。</p>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <div class="results-top-bar">
+      <button type="button" id="copyTop">複製成績</button>
+      <div class="next-prompt-corner">
+        <div class="next-prompt-row">
+          <input id="nextPromptInput" maxlength="300" autocomplete="off" aria-label="貼上或輸入下一輪題目" placeholder="貼上 ChatGPT 新題目，按 Enter 開始">
+          <button type="button" class="primary" id="startNextBtn" disabled>開始下一輪</button>
+        </div>
+        <small class="muted tabular" id="nextPromptHint" hidden></small>
+      </div>
+    </div>
+    <div class="reward" id="reward" role="status" aria-live="polite">
+      <div class="reward-icon" aria-hidden="true">✦</div>
+      <h2 id="rewardTitle">這輪完成了</h2>
+      <p id="rewardText"></p>
+      <span class="badge" id="earnedXp"></span>
+      <div id="rewardMilestones" class="reward-milestones" hidden></div>
+    </div>
+    <div id="resultSentence" class="heatmap" aria-label="逐字用時熱度圖"></div>
+    <div class="heatmap-legend" id="heatmapLegend">
+      <span><i class="dot fast"></i>較快（≤0.8倍均速且零修正）</span>
+      <span><i class="dot normal"></i>一般</span>
+      <span><i class="dot slow"></i>較慢或曾修正</span>
+      <span><i class="dot skipped"></i>已跳過</span>
+      <span>· 點擊字卡可寫拆碼筆記（✎）</span>
+    </div>
+
+    <div class="note-editor" id="noteEditor" hidden>
+      <div class="note-editor-head">
+        <span>為「<strong id="noteCharLabel"></strong>」記錄自己的拆碼筆記</span>
+        <button type="button" id="closeNoteEditor" style="padding:4px 10px;font-size:12px">收起</button>
+      </div>
+      <div class="note-code-preview" id="noteCodePreview"></div>
+      <div class="note-editor-row">
+        <input id="noteInput" maxlength="60" placeholder="例如：木人一人（木+僉）或易錯提醒">
+        <button type="button" class="primary" id="saveNoteBtn">儲存筆記</button>
+        <button type="button" id="clearNoteBtn">清除</button>
+      </div>
+    </div>
+
+    <label class="check"><input type="checkbox" id="resultHint">今輪有用字碼提示（完成後也可補記）</label>
+    <div class="stats">
+      <div><strong id="total"></strong><small>總用時（秒）</small></div>
+      <div><strong id="speed"></strong><small>成功輸入字／分鐘</small></div>
+      <div><strong id="count"></strong><small>完成／題目字數</small></div>
+    </div>
+    <p class="muted" style="font-size:12px">成功輸入速度只計已打對的字及其用時，跳過字的用時另列；不能直接與整句測試速度比較。</p>
+    <p id="skipped"></p>
+    <p class="muted" id="slowest"></p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>次序</th><th>字</th><th>狀態</th><th>用時（秒）</th><th>輸入修正次數</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button class="primary" id="copy">複製成績</button>
+      <button id="drillWeak">專練本輪弱字</button>
+      <button id="again">再練同一題</button>
+      <button id="new">返回出題</button>
+      <button id="breatheBtn">深呼吸 30 秒</button>
+      <button id="discard">不保存這輪</button>
+    </div>
+
+    <div class="breathe-box" id="breatheBox" hidden>
+      <div class="breathe-orb" id="breatheOrb">30</div>
+      <div id="breatheCue" style="font-weight:600;margin-bottom:4px">吸氣 4 秒</div>
+      <p class="muted" style="font-size:13px;margin:4px 0 10px">讓眼睛和手指休息一下，不急著馬上開始下一輪。</p>
+      <button type="button" id="breatheStop">結束休息</button>
+    </div>
+
+    <details class="radical-details">
+      <summary>倉頡字根速查卡（核對拆碼）</summary>
+      <div id="resultRadicals"></div>
+    </details>
+
+    <textarea id="report" readonly aria-label="練習成績，可選取複製"></textarea>
+  </section>
+
+  <section class="card" id="ranking">
+    <div class="rank-head">
+      <div>
+        <div class="tag">我的練習旅程</div>
+        <h2 id="rankName" style="margin:8px 0;font-size:22px"></h2>
+      </div>
+      <span class="badge tabular" id="xpTotal"></span>
+    </div>
+    <progress class="xp-track" id="xpProgress" max="5" value="0" aria-label="段位評定進度"></progress>
+    <p class="muted tabular" id="nextRank"></p>
+    <div class="window-grid" id="rankWindow" aria-label="最近5輪段位評定窗口"></div>
+    <p id="rankStats" class="tabular"></p>
+    <p class="muted" id="rankGoal"></p>
+
+    <div class="vocab-box" id="vocabBox">
+      <div class="vocab-head">
+        <div>
+          <h3>估計已學會字庫</h3>
+        </div>
+        <div class="row" style="gap:8px">
+          <span class="vocab-big" id="vocabLearnedCount">0 字</span>
+          <span class="pill" id="vocabMilestone">下個里程碑：10 字</span>
+        </div>
+      </div>
+      <progress id="vocabProgress" value="0" max="10" aria-label="已學會字數里程碑進度"></progress>
+      <div class="vocab-sub tabular" id="vocabSubStats"></div>
+      <details id="vocabDetails" style="margin:8px 0 0">
+        <summary style="font-size:13px">查看我的字庫分級與估算方式</summary>
+        <p class="muted" style="font-size:12px;margin:6px 0">已學會：曾成功輸入且平均 ≤ 4.5 秒、修正率低；熟練（肌肉記憶）：成功 ≥ 2 次、平均 ≤ 2.5 秒且零跳過。</p>
+        <div class="vocab-chips" id="vocabCharsGrid"></div>
+      </details>
+    </div>
+
+    <div class="ach-box" id="achievementsBox">
+      <div class="ach-head">
+        <h3>成就徽章</h3>
+        <span class="pill tabular" id="achievementsCount">已解鎖 0 / 13</span>
+      </div>
+      <div class="ach-grid" id="achievementsGrid"></div>
+    </div>
+
+    <div class="weak-box" id="weakCharsSection" hidden>
+      <div class="weak-head">
+        <h3>近期常卡字（點擊可記筆記）</h3>
+        <button id="drillOverallWeak">一鍵特訓弱字</button>
+      </div>
+      <div class="weak-chips" id="weakCharsList"></div>
+      <div class="note-editor" id="weakNoteEditor" hidden style="margin-top:12px;margin-bottom:0;background:#fff">
+        <div class="note-editor-head">
+          <span>為「<strong id="weakNoteCharLabel"></strong>」記錄拆碼筆記</span>
+          <button type="button" id="closeWeakNoteEditor" style="padding:4px 10px;font-size:12px">收起</button>
+        </div>
+        <div class="note-code-preview" id="weakNoteCodePreview"></div>
+        <div class="note-editor-row">
+          <input id="weakNoteInput" maxlength="60" placeholder="例如：木人一人（木+僉）">
+          <button type="button" class="primary" id="saveWeakNoteBtn">儲存筆記</button>
+          <button type="button" id="clearWeakNoteBtn">清除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="weak-box" id="weakKeysSection" hidden>
+      <div class="weak-head">
+        <h3>近期慢鍵分析（點擊單鍵即刻專練）</h3>
+        <button id="drillWeakKeys">專練最弱鍵位</button>
+      </div>
+      <div class="weak-chips" id="weakKeysList"></div>
+    </div>
+
+    <details>
+      <summary>經驗值與段位怎樣計？</summary>
+      <p class="muted">XP 只記錄練習量，不會直接提升段位。每個完成字 +2 XP；有完成字另加完成一輪 +10 XP。全字完成 +10 XP，當中零修正再 +10 XP。舊 XP 和練習紀錄保留。</p>
+      <p class="muted">近期段位取最近5輪評定練習：每句至少10字、至少8個不同中文字、沒有使用提示，而且5輪涵蓋至少3個不同句子。跳過輪次也會納入，需5輪全部完成才可達標。平均速度用完成總字數除以總時間，包含停頓和跳過時間；修正次數為5輪合計。</p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>段位</th><th>平均字／分</th><th>每輪至少</th><th>修正上限</th></tr></thead>
+          <tbody>
+            <tr><td>學徒</td><td>15</td><td>12</td><td>5</td></tr>
+            <tr><td>熟習</td><td>20</td><td>17</td><td>2</td></tr>
+            <tr><td>熟手</td><td>30</td><td>25</td><td>1</td></tr>
+            <tr><td>穩手</td><td>40</td><td>35</td><td>0</td></tr>
+            <tr><td>達人</td><td>50</td><td>45</td><td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">尚未達標為新芽；不足5輪顯示評定中。段位隨近期表現更新，屬本工具的練習目標，並非考試認證。短句、重複單字及提示練習仍可獲 XP，但不參與段位評定。</p>
+    </details>
+
+    <div class="history-head">
+      <h3 style="font-size:18px;margin:0">近期練習紀錄</h3>
+      <select id="historyFilter" aria-label="篩選練習紀錄">
+        <option value="all">全部紀錄</option>
+        <option value="nohint">自行回想</option>
+        <option value="hint">使用提示</option>
+      </select>
+    </div>
+    <p class="muted tabular" id="historySummary"></p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>日期</th><th>題目</th><th>完成</th><th>字／分鐘</th><th>修正</th><th>操作</th></tr></thead>
+        <tbody id="historyRows"></tbody>
+      </table>
+    </div>
+
+    <details class="backup-box">
+      <summary>資料備份與匯入（JSON）</summary>
+      <p class="muted" style="font-size:13px">可將本機練習紀錄、個人拆碼筆記與偏好設定匯出成 JSON 檔保存，或匯入備份檔合併紀錄（依每輪識別碼自動去重，保留最近 2000 輪）。</p>
+      <p class="muted" style="font-size:13px">由舊版搬過來？請先在舊頁面匯出備份，再於此頁匯入。同一瀏覽器的不同網址或連接埠，紀錄未必共用；保留舊頁面直至確認匯入成功。</p>
+      <div class="row">
+        <button id="exportJson">匯出備份（JSON）</button>
+        <button id="importJsonBtn">匯入備份（JSON）</button>
+        <input type="file" id="importJsonFile" accept="application/json,.json" hidden>
+      </div>
+      <div class="backup-msg" id="backupStatus" role="status" aria-live="polite"></div>
+    </details>
+
+    <p class="muted" id="storageNote" style="font-size:12px;margin-bottom:0"></p>
+  </section>
+
+  <footer>每字用時包含思考、按鍵和選字。修正次數只記錄已選定但不吻合的中文字，輸入字碼及選字期間不記錯。頁面無法判斷你實際用了哪種輸入法，請自行選用倉頡。<br>切換視窗或休息也會計入時間。新成績儲存在目前瀏覽器，紀錄保留最近2000輪；不會自動匯入舊對話成績或跨裝置同步。</footer>
+</main>
+<script src="cangjie-dict.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+const bank = {
+  rank: [
+    '完成檢查後安排同事點算貨物並記錄',
+    '主管覆核訂單數量無誤後準備安排出貨',
+    '收到來貨時應先核對單據與外箱編號',
+    '請將易碎物品分類擺放並貼妥警示標籤',
+    '每日下班前須整理貨架及更新盤點紀錄',
+    '若發現包裝破損請立即拍照並通知主管',
+    '運輸車到達月台後優先卸下急件貨箱',
+    '系統顯示庫存偏低時需盡快安排補貨'
+  ],
+  short: [
+    '完成檢查後安排出貨',
+    '主管檢查貨品數量',
+    '收到貨品後需要點算',
+    '安排同事處理訂單',
+    '檢查貨物並更新紀錄',
+    '請先核對貨物編號',
+    '分類擺放並貼上標籤',
+    '確認無誤後簽收單據'
+  ],
+  weak: [
+    '需排管處後數檢',
+    '檢後排管數處需',
+    '安排處理檢查數量',
+    '龜齊鼠齒龍嚴歸屬',
+    '興舉學覺發飛變灣',
+    '贏難隨聽顯驗體鬱'
+  ],
+  long: [
+    '收到貨品後先檢查數量再安排同事分類存放',
+    '主管完成檢查後通知同事安排出貨並更新紀錄',
+    '盤點時須逐箱核對條碼與批號確保帳實相符',
+    '所有待寄包裹請於下午四時前集中送到裝卸區',
+    '如遇系統連線緩慢可先手寫登記再補錄資料',
+    '每逢月底結算前應提前複查高流動貨品存量'
+  ]
+};
+
+const RADICAL_GROUPS = [
+  {title:'哲理類（A–G）', cls:'g-phil', keys:[['A','日'],['B','月'],['C','金'],['D','木'],['E','水'],['F','火'],['G','土']]},
+  {title:'筆畫類（H–N）', cls:'g-stroke', keys:[['H','竹'],['I','戈'],['J','十'],['K','大'],['L','中'],['M','一'],['N','弓']]},
+  {title:'人體類（O–R）', cls:'g-body', keys:[['O','人'],['P','心'],['Q','手'],['R','口']]},
+  {title:'字型類（S–Z）', cls:'g-shape', keys:[['S','尸'],['T','廿'],['U','山'],['V','女'],['W','田'],['X','難'],['Y','卜'],['Z','重']]}
+];
+
+const STORE_KEY = 'cangjie-practice-rewards-v1';
+const DEFAULT_PREFS = {hideClock:false, zenMode:false, sound:true, stuckNudge:true, showKeyboard:true, dailyGoal:3, examDate:'2026-12-23', cjVersion:'cj3'};
+const tiers = [
+  {name:'新芽', average:0,  minimum:0,  errors:Infinity},
+  {name:'學徒', average:15, minimum:12, errors:5},
+  {name:'熟習', average:20, minimum:17, errors:2},
+  {name:'熟手', average:30, minimum:25, errors:1},
+  {name:'穩手', average:40, minimum:35, errors:0},
+  {name:'達人', average:50, minimum:45, errors:0}
+];
+
+let chars = [];
+let index = 0;
+let started = 0;
+let wordStarted = 0;
+let records = [];
+let running = false;
+let preparing = false;
+let composing = false;
+let pendingValidation = null;
+let pendingCompositionText = null;
+let compositionCommitGuard = null;
+let corrections = 0;
+let combo = 0;
+let maxCombo = 0;
+let stuckShown = false;
+let lastRejected = '';
+const keyFlashTimers = new Map();
+let timer = null;
+let confettiTimer = null;
+let breatheTimer = null;
+let audioCtx = null;
+let storageAvailable = true;
+let currentRunId = null;
+let currentRunRecords = [];
+let editingResultChar = '';
+let editingWeakChar = '';
+let lastRoundNewlyUnlocked = [];
+let lastRoundNewDailyMicros = [];
+let lastRoundNewSprintTier = null;
+let lastRoundVocabDelta = 0;
+let lastRoundLearnedTotal = 0;
+let reportBase = '';
+let progressData = {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}};
+
+function makeId(){
+  if(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'){
+    return crypto.randomUUID();
+  }
+  return 'run-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,10);
+}
+
+function extractHanChars(text){
+  return Array.from(String(text || '')).filter(c => /\p{Script=Han}/u.test(c));
+}
+
+function countIgnoredNonHan(text){
+  return Array.from(String(text || '')).filter(c => !/\p{Script=Han}/u.test(c) && !/[\s\p{P}]/u.test(c)).length;
+}
+
+function localDayKey(ts = Date.now()){
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function computeDailyStreak(history){
+  const days = new Set((history || []).map(r => localDayKey(r.date)));
+  if(!days.size)return 0;
+  const cursor = new Date();
+  cursor.setHours(12, 0, 0, 0);
+  if(!days.has(localDayKey(cursor.getTime()))){
+    cursor.setDate(cursor.getDate() - 1);
+    if(!days.has(localDayKey(cursor.getTime())))return 0;
+  }
+  let streak = 0;
+  while(days.has(localDayKey(cursor.getTime()))){
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+function computeBestStreak(history){
+  const dayKeys = [...new Set((history || []).map(r => localDayKey(r.date)))].sort();
+  if(!dayKeys.length)return 0;
+  let best = 1;
+  let cur = 1;
+  for(let i = 1; i < dayKeys.length; i++){
+    const [py, pm, pd] = dayKeys[i - 1].split('-').map(Number);
+    const [cy, cm, cd] = dayKeys[i].split('-').map(Number);
+    const prev = Date.UTC(py, pm - 1, pd);
+    const curr = Date.UTC(cy, cm - 1, cd);
+    if(Math.round((curr - prev) / 86400000) === 1){
+      cur++;
+      if(cur > best)best = cur;
+    }else{
+      cur = 1;
+    }
+  }
+  return best;
+}
+
+function sanitizeHistoryItem(r){
+  if(!r || typeof r !== 'object')return null;
+  if(typeof r.id !== 'string' || !r.id)return null;
+  if(typeof r.prompt !== 'string' || !r.prompt)return null;
+  if(!Number.isFinite(r.seconds) || r.seconds <= 0)return null;
+  if(!Number.isInteger(r.count) || r.count <= 0)return null;
+  if(!Number.isInteger(r.skipped) || r.skipped < 0 || r.skipped > r.count)return null;
+  if(!Number.isFinite(r.corrections) || r.corrections < 0)return null;
+  if(typeof r.hint !== 'boolean')return null;
+  if(!Number.isFinite(r.date))return null;
+  const earned = Number.isFinite(r.earned) && r.earned >= 0 ? r.earned : 0;
+  const maxRunCombo = Number.isInteger(r.maxCombo) && r.maxCombo >= 0 ? r.maxCombo : 0;
+  return {
+    id: r.id,
+    date: r.date,
+    prompt: r.prompt,
+    seconds: r.seconds,
+    count: r.count,
+    skipped: r.skipped,
+    corrections: r.corrections,
+    hint: r.hint,
+    earned,
+    maxCombo: maxRunCombo
+  };
+}
+
+function sanitizeCharStats(raw){
+  const clean = {};
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw))return clean;
+  for(const [ch, s] of Object.entries(raw)){
+    if(!/^\p{Script=Han}$/u.test(ch) || !s || typeof s !== 'object')continue;
+    const attempts = Number.isInteger(s.attempts) && s.attempts > 0 ? s.attempts : 0;
+    const completed = Number.isInteger(s.completed) && s.completed >= 0 ? s.completed : 0;
+    const skipped = Number.isInteger(s.skipped) && s.skipped >= 0 ? s.skipped : 0;
+    const seconds = Number.isFinite(s.seconds) && s.seconds >= 0 ? s.seconds : 0;
+    const errs = Number.isFinite(s.corrections) && s.corrections >= 0 ? s.corrections : 0;
+    if(attempts > 0){
+      clean[ch] = {attempts, completed, skipped, seconds, corrections: errs};
+    }
+  }
+  return clean;
+}
+
+function sanitizeCharNotes(raw){
+  const clean = {};
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw))return clean;
+  for(const [ch, note] of Object.entries(raw)){
+    if(!/^\p{Script=Han}$/u.test(ch) || typeof note !== 'string')continue;
+    const trimmed = note.trim().slice(0, 60);
+    if(trimmed)clean[ch] = trimmed;
+  }
+  return clean;
+}
+
+function sanitizePrefs(raw){
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const goal = Number.isInteger(p.dailyGoal) && p.dailyGoal >= 1 && p.dailyGoal <= 20 ? p.dailyGoal : DEFAULT_PREFS.dailyGoal;
+  const examDate = typeof p.examDate === 'string' && (/^\d{4}-\d{2}-\d{2}$/.test(p.examDate) || p.examDate === '')
+    ? p.examDate
+    : DEFAULT_PREFS.examDate;
+  const cjVersion = p.cjVersion === 'cj5' ? 'cj5' : 'cj3';
+  return {
+    hideClock: typeof p.hideClock === 'boolean' ? p.hideClock : DEFAULT_PREFS.hideClock,
+    zenMode: typeof p.zenMode === 'boolean' ? p.zenMode : DEFAULT_PREFS.zenMode,
+    sound: typeof p.sound === 'boolean' ? p.sound : DEFAULT_PREFS.sound,
+    stuckNudge: typeof p.stuckNudge === 'boolean' ? p.stuckNudge : DEFAULT_PREFS.stuckNudge,
+    showKeyboard: typeof p.showKeyboard === 'boolean' ? p.showKeyboard : DEFAULT_PREFS.showKeyboard,
+    dailyGoal: goal,
+    examDate,
+    cjVersion
+  };
+}
+
+function parseProgressPayload(raw){
+  if(!raw || typeof raw !== 'object')return null;
+  if(!Number.isFinite(raw.xp) || raw.xp < 0)return null;
+  if(!Number.isInteger(raw.rounds) || raw.rounds < 0)return null;
+  if(!Array.isArray(raw.history))return null;
+  const history = raw.history.map(sanitizeHistoryItem).filter(Boolean).slice(-2000);
+  const charStats = sanitizeCharStats(raw.charStats);
+  const charNotes = sanitizeCharNotes(raw.charNotes);
+  const prefs = sanitizePrefs(raw.prefs);
+  return {xp: raw.xp, rounds: raw.rounds, history, charStats, charNotes, prefs};
+}
+
+function readProgress(){
+  try{
+    const data = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    const parsed = parseProgressPayload(data);
+    storageAvailable = true;
+    if(parsed)return parsed;
+  }catch{
+    storageAvailable = false;
+  }
+  return {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}};
+}
+
+function saveProgress(){
+  try{
+    localStorage.setItem(STORE_KEY, JSON.stringify(progressData));
+    storageAvailable = true;
+  }catch{
+    storageAvailable = false;
+  }
+}
+
+function show(id, visible){
+  $(id).hidden = !visible;
+}
+
+function setStatus(text, tone=''){
+  const el = $('status');
+  el.textContent = text;
+  el.className = tone ? 'status-' + tone : '';
+}
+
+function playCue(type, comboCount = 0){
+  if(!progressData.prefs.sound)return;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if(!AudioCtor)return;
+  try{
+    if(!audioCtx)audioCtx = new AudioCtor();
+    if(audioCtx.state === 'suspended')audioCtx.resume().catch(() => {});
+    const now = audioCtx.currentTime;
+    const tone = (freq, start, dur, vol, oscType = 'triangle') => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = oscType;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(vol, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+    if(type === 'hit'){
+      const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 987.77, 1046.5, 1174.66];
+      const idx = Math.min(scale.length - 1, Math.max(0, comboCount - 1));
+      tone(scale[idx], now, 0.11, 0.055, 'triangle');
+    }else if(type === 'err'){
+      tone(185, now, 0.1, 0.05, 'sine');
+    }else if(type === 'finish'){
+      tone(523.25, now, 0.12, 0.055, 'triangle');
+      tone(659.25, now + 0.09, 0.12, 0.055, 'triangle');
+      tone(783.99, now + 0.18, 0.2, 0.06, 'triangle');
+    }
+  }catch{}
+}
+
+function buildRadicalGrid(){
+  const grid = document.createElement('div');
+  grid.className = 'radical-grid';
+  for(const grp of RADICAL_GROUPS){
+    const box = document.createElement('div');
+    box.className = `rad-group ${grp.cls}`;
+    const title = document.createElement('div');
+    title.className = 'rad-group-title';
+    title.textContent = grp.title;
+    const keys = document.createElement('div');
+    keys.className = 'rad-keys';
+    for(const [k, ch] of grp.keys){
+      const span = document.createElement('span');
+      span.className = 'rad-key';
+      const b = document.createElement('b');
+      b.textContent = k;
+      span.append(b, document.createTextNode(ch));
+      keys.append(span);
+    }
+    box.append(title, keys);
+    grid.append(box);
+  }
+  return grid;
+}
+
+const KEY_TO_RADICAL = Object.fromEntries(RADICAL_GROUPS.flatMap(g => g.keys.map(([k, r]) => [k.toLowerCase(), r])));
+const QWERTY_ROWS = [
+  ['q','w','e','r','t','y','u','i','o','p'],
+  ['a','s','d','f','g','h','j','k','l'],
+  ['z','x','c','v','b','n','m']
+];
+const RIGHT_HAND_KEYS = new Set(['y','u','i','o','p','h','j','k','l','n','m']);
+const COMMON_DRILL_CHARS = [...new Set(Array.from(
+  '明時日早星昨晴暖暗晚曆月有朋友服期朝望腦勝能金銀錢錯鋼鐵鎖鍵錄鏡分公共單並前曾總興舉關聯半判善木林森果查檢桌椅機權校樣水海河清流洗滿湯溫漢測火炎燈燒煮熱照點然煙煩土在坐地城基堂場報增填塊竹笑筆等算管簡箱節第答策戈成我或戰戒找武戲載十古直真南協博賣華畢大太夫天失央夾奇奪套獎中串忠患貴由甲申電一不且世丙兩五百面正止弓引弱張強彈發彎弘人入內全會合今令他代件心必忙快意思想應怕情慣懂手打找把拉按推接換提擺口只叫吃合名同問啟商喜四因回國園圖團圍圈尸局居屋層展屬刷尺盡尼廿草花苦英茶菜落著共黃山出歲島岸岩峰嶺崎嶇女好她如始妥媽妹妻姐田男留畫界略番異當畜難雙隻雖離雞集誰進推准卜上此步處占卡外餐與寫學覺變齊鼠齒龍嚴歸贏隨聽驗體鬱排數舊臼'
+))].join('');
+
+let cj3DictMap = null;
+let cj5DiffMap = null;
+// Reviewed display corrections, separate from the imported offline tables.
+// 致: the source CJ3 table uses MGHE (an attested alternative), while the
+// conventional CJ3 lookup is MGOK. Reference: https://dict.tw/dict/致
+const REVIEWED_CANGJIE_CODES = {cj3:{'致':'mgok'}};
+
+function ensureDictMaps(){
+  if(cj3DictMap)return;
+  cj3DictMap = new Map();
+  cj5DiffMap = new Map();
+  const src = typeof window !== 'undefined' && window.CANGJIE_DICT ? window.CANGJIE_DICT : null;
+  if(!src)return;
+  if(typeof src.cj3 === 'string' && src.cj3){
+    for(const item of src.cj3.split(',')){
+      if(item.length >= 2)cj3DictMap.set(item[0], item.slice(1));
+    }
+  }
+  if(typeof src.cj5Diff === 'string' && src.cj5Diff){
+    for(const item of src.cj5Diff.split(',')){
+      if(item.length >= 2)cj5DiffMap.set(item[0], item.slice(1));
+    }
+  }
+}
+
+function lookupCangjie(ch, version = progressData.prefs.cjVersion){
+  if(!ch)return null;
+  const reviewed = REVIEWED_CANGJIE_CODES[version];
+  if(reviewed && Object.prototype.hasOwnProperty.call(reviewed, ch))return reviewed[ch];
+  ensureDictMaps();
+  if(version === 'cj5' && cj5DiffMap.has(ch))return cj5DiffMap.get(ch);
+  return cj3DictMap.get(ch) || cj5DiffMap.get(ch) || null;
+}
+
+function pickCharsForKey(key, limit = 6){
+  const k = String(key || '').toLowerCase();
+  if(!k || k === 'z')return [];
+  const scored = [];
+  for(const ch of COMMON_DRILL_CHARS){
+    const code = lookupCangjie(ch);
+    if(!code || !code.includes(k))continue;
+    const count = [...code].filter(x => x === k).length;
+    const priority = (code[0] === k ? 2 : 0) + count;
+    scored.push({ch, priority, jitter:Math.random()});
+  }
+  scored.sort((a, b) => b.priority - a.priority || a.jitter - b.jitter);
+  return scored.slice(0, limit).map(x => x.ch);
+}
+
+function pickRightHandChars(limit = 6){
+  const pool = [];
+  for(const ch of COMMON_DRILL_CHARS){
+    const code = lookupCangjie(ch);
+    if(!code)continue;
+    const hits = [...code].filter(x => RIGHT_HAND_KEYS.has(x)).length;
+    const ratio = hits / code.length;
+    if(ratio >= 0.75){
+      pool.push({ch, ratio, jitter:Math.random()});
+    }
+  }
+  pool.sort((a, b) => (b.ratio === 1 ? 1 : 0) - (a.ratio === 1 ? 1 : 0) || b.ratio - a.ratio || a.jitter - b.jitter);
+  return pool.slice(0, limit).map(x => x.ch);
+}
+
+function startKeyDrill(key){
+  if(key === 'z'){
+    $('setupKeyNote').textContent = '「Z 重」在一般倉頡常用字不作拆碼（為特殊／難字輔助鍵），可點選 A–Y 練習。';
+    show('setupKeyNote', true);
+    return;
+  }
+  const picked = pickCharsForKey(key, 6);
+  if(!picked.length)return;
+  show('setupKeyNote', false);
+  $('prompt').value = picked.join('');
+  updatePromptMeta();
+  start();
+}
+
+function buildQwertyKeyboard({interactive = false} = {}){
+  const wrap = document.createElement('div');
+  wrap.className = 'qwerty-kbd';
+  QWERTY_ROWS.forEach((rowKeys, rowIdx) => {
+    const row = document.createElement('div');
+    row.className = 'kbd-row' + (rowIdx > 0 ? ' r' + rowIdx : '');
+    rowKeys.forEach((k, idx) => {
+      const el = document.createElement(interactive ? 'button' : 'div');
+      if(interactive)el.type = 'button';
+      const isRight = RIGHT_HAND_KEYS.has(k);
+      let cls = 'kbd-key ' + (isRight ? 'kbd-right' : 'kbd-left');
+      if(idx === 5)cls += ' kbd-split';
+      if(k === 'f' || k === 'j')cls += ' kbd-anchor';
+      if(interactive && k === 'z')cls += ' kbd-z';
+      el.className = cls;
+      el.dataset.kbdKey = k;
+      const rad = KEY_TO_RADICAL[k] || '';
+      if(interactive){
+        el.title = k === 'z' ? 'Z 重為特殊鍵' : `點擊專練「${k.toUpperCase()} ${rad}」常用字`;
+        el.addEventListener('click', () => startKeyDrill(k));
+      }
+      const lat = document.createElement('span');
+      lat.className = 'k-lat';
+      lat.textContent = k.toUpperCase();
+      const rSpan = document.createElement('span');
+      rSpan.className = 'k-rad';
+      rSpan.textContent = rad;
+      el.append(lat, rSpan);
+      row.append(el);
+    });
+    wrap.append(row);
+  });
+  return wrap;
+}
+
+function flashPracticeKey(k){
+  const el = $('practiceKeyboard').querySelector(`[data-kbd-key="${k}"]`);
+  if(!el)return;
+  el.classList.add('pressed');
+  clearTimeout(keyFlashTimers.get(k));
+  keyFlashTimers.set(k, setTimeout(() => el.classList.remove('pressed'), 180));
+}
+
+function buildFiveColorChips(code){
+  const wrap = document.createElement('div');
+  wrap.className = 'fc-chips';
+  Array.from(code).forEach((ch, idx) => {
+    const chip = document.createElement('span');
+    chip.className = `fc-chip fc-${Math.min(5, idx + 1)}`;
+    const pos = document.createElement('span');
+    pos.className = 'fc-pos';
+    pos.textContent = String(idx + 1);
+    const rad = document.createElement('span');
+    rad.className = 'fc-rad';
+    rad.textContent = KEY_TO_RADICAL[ch] || '?';
+    const key = document.createElement('span');
+    key.className = 'fc-key';
+    key.textContent = ch.toUpperCase();
+    chip.append(pos, rad, key);
+    wrap.append(chip);
+  });
+  return wrap;
+}
+
+function renderCodePreview(containerId, ch){
+  const el = $(containerId);
+  if(!el)return;
+  const code = lookupCangjie(ch);
+  if(!code){
+    el.replaceChildren();
+    el.hidden = true;
+    return;
+  }
+  const ver = progressData.prefs.cjVersion === 'cj5' ? '五代' : '三代';
+  const label = document.createElement('small');
+  label.className = 'muted';
+  label.textContent = `${ver}拆碼：`;
+  el.replaceChildren(label, buildFiveColorChips(code));
+  if(ch === '致' || ch === '誤' || ch === '號'){
+    const note = document.createElement('small');
+    note.className = 'muted';
+    note.style.flexBasis = '100%';
+    note.textContent = ch === '號'
+      ? '此字有兩個有效碼：RSYPU（口尸卜心山）、RSYPN（口尸卜心弓）。用你實際輸入法可出「號」的碼即可。'
+      : ch === '誤'
+      ? '此字有兩個常見有效碼：YRRVK（卜口口女大）、YRRMK（卜口口一大）。屬字形／收碼差異；用你實際輸入法可出「誤」的碼即可。'
+      : '此字已校對：MGOK（一土人大）；另有 MGHE 編碼，請以實際輸入法可用碼為準。';
+    const link = document.createElement('a');
+    link.href = 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = ' 倉頡王查字';
+    note.append(link);
+    el.append(note);
+  }
+  el.hidden = false;
+}
+
+function applyPrefsToUI(){
+  const prefs = progressData.prefs;
+  document.querySelectorAll('[data-pref]').forEach(btn => {
+    const key = btn.dataset.pref;
+    btn.setAttribute('aria-pressed', String(Boolean(prefs[key])));
+  });
+  document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
+    const isCj5 = prefs.cjVersion === 'cj5';
+    btn.textContent = isCj5 ? '倉頡五代' : '倉頡三代';
+    btn.setAttribute('aria-pressed', String(isCj5));
+    btn.title = isCj5 ? '目前使用倉頡五代拆碼，點擊切換三代' : '目前使用倉頡三代拆碼，點擊切換五代';
+  });
+  $('examDateInput').value = prefs.examDate || '';
+
+  const inPractice = !$('practice').hidden;
+  document.body.classList.toggle('zen-active', inPractice && prefs.zenMode);
+  show('practiceKeyboard', inPractice && prefs.showKeyboard);
+
+  if(prefs.hideClock){
+    show('clockWrap', false);
+    show('wordClockWrap', false);
+    show('clockHiddenNote', true);
+  }else{
+    show('clockWrap', true);
+    show('wordClockWrap', running);
+    show('clockHiddenNote', false);
+  }
+  if(inPractice && running)renderSentenceWindow();
+}
+
+const SPRINT_TIERS = [
+  {target:15, icon:'🌱', name:'暖手開機'},
+  {target:30, icon:'🔥', name:'進入狀態'},
+  {target:60, icon:'⚡', name:'穩步推進'},
+  {target:100, icon:'🚀', name:'百字衝刺'},
+  {target:150, icon:'💪', name:'高強度特訓'},
+  {target:220, icon:'🏅', name:'考前狂刷'},
+  {target:300, icon:'👑', name:'今日超神'}
+];
+
+function computeExamDaysLeft(examDateStr){
+  if(!examDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(examDateStr))return null;
+  const [ey, em, ed] = examDateStr.split('-').map(Number);
+  const [ty, tm, td] = localDayKey().split('-').map(Number);
+  const targetUtc = Date.UTC(ey, em - 1, ed);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((targetUtc - todayUtc) / 86400000);
+}
+
+function computeTodaySprint(data = progressData){
+  const todayKey = localDayKey();
+  const todayRuns = (data.history || []).filter(r => localDayKey(r.date) === todayKey);
+  const todayRounds = todayRuns.length;
+  const todayChars = todayRuns.reduce((sum, r) => sum + Math.max(0, r.count - r.skipped), 0);
+
+  let currentTier = null;
+  let nextTier = SPRINT_TIERS[0];
+  let prevTarget = 0;
+  for(let i = 0; i < SPRINT_TIERS.length; i++){
+    if(todayChars >= SPRINT_TIERS[i].target){
+      currentTier = SPRINT_TIERS[i];
+      prevTarget = SPRINT_TIERS[i].target;
+      nextTier = SPRINT_TIERS[i + 1] || null;
+    }
+  }
+  const nextTarget = nextTier ? nextTier.target : Math.floor(todayChars / 100) * 100 + 100;
+  if(!nextTier)prevTarget = nextTarget - 100;
+  const nextName = nextTier ? nextTier.name : `超神加碼 ${nextTarget} 字`;
+
+  const hasClean5 = todayRuns.some(r => r.count >= 5 && r.skipped === 0 && r.corrections === 0);
+  const hasRankRun = todayRuns.some(r => !r.hint && r.skipped === 0 && r.count >= 10 && new Set(extractHanChars(r.prompt)).size >= 8);
+  const micros = [
+    {id:'today_start', icon:'⚡', name:'今日開機', done:todayRounds >= 1, progress:`${Math.min(todayRounds, 1)}/1 輪`},
+    {id:'today_clean', icon:'✨', name:'今日零錯', done:hasClean5, progress:hasClean5 ? '1/1 輪' : '0/1 輪'},
+    {id:'today_rank', icon:'🎯', name:'評定實戰', done:hasRankRun, progress:hasRankRun ? '1/1 句' : '0/1 句'},
+    {id:'today_100', icon:'🔥', name:'今日百字', done:todayChars >= 100, progress:`${Math.min(todayChars, 100)}/100 字`},
+    {id:'today_sprint', icon:'👑', name:'連刷五輪', done:todayRounds >= 5 || todayChars >= 200, progress:`${Math.min(todayRounds, 5)}/5 輪`}
+  ];
+  return {todayRounds, todayChars, currentTier, prevTarget, nextTarget, nextName, micros};
+}
+
+function renderDailyGoal(){
+  const sprint = computeTodaySprint(progressData);
+  const streak = computeDailyStreak(progressData.history);
+  const daysLeft = computeExamDaysLeft(progressData.prefs.examDate);
+
+  const cdPill = $('examCountdownPill');
+  if(daysLeft === null){
+    cdPill.hidden = true;
+  }else{
+    cdPill.hidden = false;
+    const parts = progressData.prefs.examDate.split('-');
+    const mmdd = `${Number(parts[1])}/${Number(parts[2])}`;
+    if(daysLeft > 0){
+      cdPill.textContent = `距離 ${mmdd} 考試剩 ${daysLeft} 天`;
+      cdPill.className = 'pill warn tabular';
+    }else if(daysLeft === 0){
+      cdPill.textContent = '今日考試日 · 放鬆手感！';
+      cdPill.className = 'pill eligible tabular';
+    }else{
+      cdPill.textContent = '目標日已過 · 可設新日期';
+      cdPill.className = 'pill tabular';
+    }
+  }
+
+  $('dailyGoalBar').className = 'daily-bar' + (sprint.todayChars >= 100 ? ' done' : '');
+  $('dailySummary').textContent = sprint.currentTier
+    ? `${sprint.currentTier.icon} 今日衝刺：${sprint.currentTier.name}（${sprint.todayChars} 字 · ${sprint.todayRounds} 輪）`
+    : `今日衝刺：已輸入 ${sprint.todayChars} 字（${sprint.todayRounds} 輪）`;
+
+  const span = Math.max(1, sprint.nextTarget - sprint.prevTarget);
+  $('dailyProgress').max = span;
+  $('dailyProgress').value = Math.min(span, Math.max(0, sprint.todayChars - sprint.prevTarget));
+  $('dailyNextTier').textContent = `距離下一微成就「${sprint.nextName}」還差 ${Math.max(0, sprint.nextTarget - sprint.todayChars)} 字（${sprint.todayChars} / ${sprint.nextTarget} 字）`;
+
+  $('dailyMicroList').replaceChildren(...sprint.micros.map(m => {
+    const chip = document.createElement('span');
+    chip.className = 'micro-chip' + (m.done ? ' done' : '');
+    chip.textContent = m.done ? `✓ ${m.icon} ${m.name}` : `${m.icon} ${m.name} ${m.progress}`;
+    return chip;
+  }));
+
+  const streakEl = $('streakPill');
+  streakEl.textContent = streak > 0 ? `連續練習 ${streak} 天` : '今天開始就很好';
+  streakEl.className = streak > 0 ? 'pill eligible' : 'pill';
+}
+
+function updatePromptMeta(){
+  const raw = $('prompt').value;
+  const han = extractHanChars(raw);
+  const distinct = new Set(han).size;
+  const ignored = countIgnoredNonHan(raw);
+  let countText = `有效中文字 ${han.length} 個 · 不同字 ${distinct} 個`;
+  if(ignored > 0){
+    countText += ` · 將略過 ${ignored} 個非中文字元`;
+  }
+  $('promptCount').textContent = countText;
+
+  const pill = $('promptEligibility');
+  if(han.length === 0){
+    pill.textContent = '請輸入至少 1 個中文字';
+    pill.className = 'pill warn';
+  }else if(han.length >= 10 && distinct >= 8){
+    pill.textContent = '✓ 符合段位評定（無提示時記入）';
+    pill.className = 'pill eligible';
+  }else{
+    const needLen = Math.max(0, 10 - han.length);
+    const needDist = Math.max(0, 8 - distinct);
+    const parts = [];
+    if(needLen > 0)parts.push(`差 ${needLen} 字`);
+    if(needDist > 0)parts.push(`差 ${needDist} 個不同字`);
+    pill.textContent = `短句練習 · 距段位評定${parts.join('、')}`;
+    pill.className = 'pill';
+  }
+  $('start').disabled = han.length === 0;
+}
+
+function rankAssessment(history = progressData.history){
+  const rounds = history.filter(r => !r.hint && r.count >= 10 && new Set(extractHanChars(r.prompt)).size >= 8).slice(-5);
+  const distinct = new Set(rounds.map(r => r.prompt)).size;
+  const allComplete = rounds.every(r => r.skipped === 0);
+  const seconds = rounds.reduce((sum, r) => sum + r.seconds, 0);
+  const done = rounds.reduce((sum, r) => sum + r.count - r.skipped, 0);
+  const average = seconds > 0 ? done * 60 / seconds : 0;
+  const minimum = rounds.length ? Math.min(...rounds.map(r => (r.count - r.skipped) * 60 / r.seconds)) : 0;
+  const errors = rounds.reduce((sum, r) => sum + r.corrections, 0);
+  const ready = rounds.length === 5 && distinct >= 3;
+  let level = 0;
+  if(ready && allComplete){
+    tiers.forEach((t, i) => {
+      if(average >= t.average && minimum >= t.minimum && errors <= t.errors)level = i;
+    });
+  }
+  return {rounds, distinct, allComplete, average, minimum, errors, ready, level, tier:tiers[level], next:tiers[level + 1]};
+}
+
+function renderWindow(rounds){
+  const slots = [];
+  for(let i = 0; i < 5; i++){
+    const r = rounds[i];
+    const div = document.createElement('div');
+    if(!r){
+      div.className = 'slot';
+      div.innerHTML = `<strong>第 ${i + 1} 輪</strong><small>待完成</small>`;
+    }else{
+      const done = r.count - r.skipped;
+      const cpm = (done * 60 / r.seconds).toFixed(1);
+      div.className = r.skipped === 0 ? 'slot filled' : 'slot has-skip';
+      div.title = `${r.prompt}（${new Date(r.date).toLocaleString('zh-HK')}）`;
+      const s1 = document.createElement('strong');
+      s1.textContent = `${cpm} 字/分`;
+      const s2 = document.createElement('small');
+      s2.textContent = `${r.corrections} 修正・${r.skipped === 0 ? '完成' : '跳過' + r.skipped}`;
+      div.append(s1, s2);
+    }
+    slots.push(div);
+  }
+  $('rankWindow').replaceChildren(...slots);
+}
+
+function getTopWeakChars(limit = 8){
+  const entries = Object.entries(progressData.charStats || {});
+  if(entries.length < 3)return [];
+  return entries
+    .map(([char, s]) => {
+      const avgSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
+      const skipRate = s.skipped / Math.max(1, s.attempts);
+      const errRate = s.corrections / Math.max(1, s.attempts);
+      const score = skipRate * 18 + errRate * 6 + avgSec;
+      return {char, ...s, avgSec, score};
+    })
+    .filter(x => x.skipped > 0 || x.corrections > 0 || x.avgSec >= 2.0)
+    .sort((a, b) => b.score - a.score || b.attempts - a.attempts)
+    .slice(0, limit);
+}
+
+function openWeakNoteEditor(ch){
+  editingWeakChar = ch;
+  $('weakNoteCharLabel').textContent = ch;
+  $('weakNoteInput').value = progressData.charNotes[ch] || '';
+  renderCodePreview('weakNoteCodePreview', ch);
+  show('weakNoteEditor', true);
+  renderWeakChars();
+  $('weakNoteInput').focus();
+}
+
+function renderWeakChars(){
+  const list = getTopWeakChars(8);
+  if(list.length === 0 || Object.keys(progressData.charStats || {}).length < 3){
+    show('weakCharsSection', false);
+    return;
+  }
+  show('weakCharsSection', true);
+  $('weakCharsList').replaceChildren(...list.map(item => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'weak-chip' + (editingWeakChar === item.char ? ' selected' : '');
+    const ch = document.createElement('strong');
+    ch.textContent = item.char;
+    const meta = document.createElement('span');
+    const detail = [`均 ${item.avgSec.toFixed(1)}s`];
+    if(item.corrections > 0)detail.push(`${item.corrections}錯`);
+    if(item.skipped > 0)detail.push(`${item.skipped}跳`);
+    if(progressData.charNotes[item.char])detail.push('✎');
+    meta.textContent = detail.join(' · ');
+    chip.title = progressData.charNotes[item.char]
+      ? `筆記：${progressData.charNotes[item.char]}（點擊修改）`
+      : '點擊記錄此字的個人拆碼筆記';
+    chip.append(ch, meta);
+    chip.addEventListener('click', () => openWeakNoteEditor(item.char));
+    return chip;
+  }));
+}
+
+function estimateVocabulary(data = progressData){
+  const map = new Map();
+  const stats = data.charStats || {};
+  for(const [ch, s] of Object.entries(stats)){
+    if(!/^\p{Script=Han}$/u.test(ch) || !s || s.attempts <= 0)continue;
+    const avgSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
+    const errRate = s.completed > 0 ? s.corrections / s.completed : Infinity;
+    let level = 'learning';
+    if(s.completed >= 2 && avgSec <= 2.5 && errRate <= 0.25 && s.skipped === 0){
+      level = 'fluent';
+    }else if(s.completed >= 1 && avgSec <= 4.5 && errRate <= 0.5 && (s.skipped === 0 || s.completed >= s.skipped * 2)){
+      level = 'learned';
+    }
+    map.set(ch, {char:ch, level, avgSec, attempts:s.attempts, completed:s.completed, skipped:s.skipped, corrections:s.corrections});
+  }
+
+  let totalTyped = 0;
+  for(const run of (data.history || [])){
+    totalTyped += Math.max(0, run.count - run.skipped);
+    const runChars = extractHanChars(run.prompt);
+    const avgRunSec = run.count > 0 ? run.seconds / run.count : 99;
+    const canEstimateLearned = run.skipped === 0 && !run.hint && avgRunSec <= 4.5;
+    for(const ch of runChars){
+      if(map.has(ch))continue;
+      if(canEstimateLearned){
+        map.set(ch, {char:ch, level:'learned', avgSec:avgRunSec, attempts:1, completed:1, skipped:0, corrections:0});
+      }else if(run.count - run.skipped > 0){
+        map.set(ch, {char:ch, level:'learning', avgSec:avgRunSec, attempts:1, completed:0, skipped:0, corrections:0});
+      }
+    }
+  }
+
+  const order = {fluent:0, learned:1, learning:2};
+  const entries = [...map.values()].sort((a, b) => order[a.level] - order[b.level] || a.avgSec - b.avgSec);
+  const fluentCount = entries.filter(e => e.level === 'fluent').length;
+  const learnedOnlyCount = entries.filter(e => e.level === 'learned').length;
+  const learnedCount = fluentCount + learnedOnlyCount;
+  const milestones = [10, 25, 50, 80, 120, 200, 350, 500, 1000];
+  const nextMilestone = milestones.find(m => m > learnedCount) || null;
+  return {entries, fluentCount, learnedCount, seenCount:entries.length, totalTyped, nextMilestone};
+}
+
+function computeAchievements(data = progressData){
+  const history = data.history || [];
+  const vocab = estimateVocabulary(data);
+  const charsByDay = new Map();
+  for(const r of history){
+    const dk = localDayKey(r.date);
+    charsByDay.set(dk, (charsByDay.get(dk) || 0) + Math.max(0, r.count - r.skipped));
+  }
+  const todayChars = charsByDay.get(localDayKey()) || 0;
+  const maxDayChars = charsByDay.size ? Math.max(...charsByDay.values()) : 0;
+  const bestStreak = computeBestStreak(history);
+  const bestCombo = history.reduce((m, r) => Math.max(m, r.maxCombo || 0), 0);
+  const noteCount = Object.keys(data.charNotes || {}).length;
+  const hasCleanRound = history.some(r => r.count >= 5 && r.skipped === 0 && r.corrections === 0);
+  const rankLevel = rankAssessment(history).level;
+
+  return [
+    {id:'first_round', icon:'🌱', name:'破冰成功', desc:'完成第 1 輪倉頡練習', unlocked:data.rounds >= 1, progressText:`${Math.min(1, data.rounds)}/1 輪`},
+    {id:'daily_goal', icon:'🚀', name:'單日百字衝刺', desc:'單日累積成功輸入 100 個中文字', unlocked:maxDayChars >= 100, progressText:`${Math.min(todayChars, 100)}/100 字`},
+    {id:'streak_3', icon:'🔥', name:'三日連擊', desc:'連續 3 天都有練習紀錄', unlocked:bestStreak >= 3, progressText:`${Math.min(bestStreak, 3)}/3 天`},
+    {id:'streak_7', icon:'🌟', name:'一週習慣', desc:'連續 7 天維持練習節奏', unlocked:bestStreak >= 7, progressText:`${Math.min(bestStreak, 7)}/7 天`},
+    {id:'words_10', icon:'📖', name:'初識十字', desc:'估計已學會 10 個不同中文字', unlocked:vocab.learnedCount >= 10, progressText:`${Math.min(vocab.learnedCount, 10)}/10 字`},
+    {id:'words_30', icon:'📚', name:'常用入門', desc:'估計已學會 30 個不同中文字', unlocked:vocab.learnedCount >= 30, progressText:`${Math.min(vocab.learnedCount, 30)}/30 字`},
+    {id:'words_80', icon:'🧠', name:'字庫成形', desc:'估計已學會 80 個不同中文字', unlocked:vocab.learnedCount >= 80, progressText:`${Math.min(vocab.learnedCount, 80)}/80 字`},
+    {id:'fluent_15', icon:'⚡', name:'肌肉記憶', desc:'15 個字達到熟練（≥2次且≤2.5秒）', unlocked:vocab.fluentCount >= 15, progressText:`${Math.min(vocab.fluentCount, 15)}/15 字`},
+    {id:'clean_round', icon:'✨', name:'零失誤通關', desc:'完整打完一輪（≥5字）且零修正', unlocked:hasCleanRound, progressText:hasCleanRound ? '已達成' : '0/1 輪'},
+    {id:'combo_10', icon:'🎵', name:'心流連對', desc:'單輪連續無誤打對 10 個字', unlocked:bestCombo >= 10, progressText:`${Math.min(bestCombo, 10)}/10 連對`},
+    {id:'note_taker', icon:'✎', name:'自製秘笈', desc:'寫下 3 條個人拆碼筆記', unlocked:noteCount >= 3, progressText:`${Math.min(noteCount, 3)}/3 條`},
+    {id:'total_100', icon:'🏅', name:'百字斬', desc:'累積成功輸入 100 個中文字', unlocked:vocab.totalTyped >= 100, progressText:`${Math.min(vocab.totalTyped, 100)}/100 字`},
+    {id:'rank_apprentice', icon:'🎖️', name:'段位認證', desc:'近期評定達到「學徒」或以上段位', unlocked:rankLevel >= 1, progressText:rankLevel >= 1 ? '已達成' : '評定中'}
+  ];
+}
+
+function renderVocabulary(){
+  const vocab = estimateVocabulary(progressData);
+  $('vocabLearnedCount').textContent = `${vocab.learnedCount} 字`;
+  if(vocab.nextMilestone){
+    $('vocabMilestone').textContent = `下個里程碑：${vocab.nextMilestone} 字`;
+    $('vocabProgress').max = vocab.nextMilestone;
+    $('vocabProgress').value = vocab.learnedCount;
+  }else{
+    $('vocabMilestone').textContent = '已突破 1000 字大關！';
+    $('vocabProgress').max = 1000;
+    $('vocabProgress').value = 1000;
+  }
+  $('vocabSubStats').textContent = `熟練（肌肉記憶）${vocab.fluentCount} 字 · 已練過 ${vocab.seenCount} 字 · 累積成功輸入 ${vocab.totalTyped} 字`;
+
+  if(!vocab.entries.length){
+    const empty = document.createElement('span');
+    empty.className = 'muted';
+    empty.style.fontSize = '12px';
+    empty.textContent = '完成練習後，系統會根據輸入速度與準確率自動估算你已掌握的字數。';
+    $('vocabCharsGrid').replaceChildren(empty);
+    return;
+  }
+  $('vocabCharsGrid').replaceChildren(...vocab.entries.slice(0, 120).map(e => {
+    const chip = document.createElement('span');
+    chip.className = `v-chip ${e.level}`;
+    chip.textContent = e.char;
+    const label = e.level === 'fluent' ? '熟練' : e.level === 'learned' ? '已學會' : '練習中';
+    chip.title = `${e.char}・${label}（均 ${e.avgSec.toFixed(1)} 秒，練過 ${e.attempts} 次）`;
+    return chip;
+  }));
+}
+
+function renderAchievements(){
+  const list = computeAchievements(progressData);
+  const unlockedCount = list.filter(a => a.unlocked).length;
+  $('achievementsCount').textContent = `已解鎖 ${unlockedCount} / ${list.length}`;
+  $('achievementsCount').className = unlockedCount > 0 ? 'pill eligible tabular' : 'pill tabular';
+
+  $('achievementsGrid').replaceChildren(...list.map(a => {
+    const card = document.createElement('div');
+    card.className = 'ach-card ' + (a.unlocked ? 'unlocked' : 'locked');
+    const top = document.createElement('div');
+    top.className = 'ach-top';
+    const icon = document.createElement('span');
+    icon.className = 'ach-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = a.icon;
+    const name = document.createElement('span');
+    name.className = 'ach-name';
+    name.textContent = a.name;
+    top.append(icon, name);
+
+    const desc = document.createElement('div');
+    desc.className = 'ach-desc';
+    desc.textContent = a.desc;
+
+    const status = document.createElement('div');
+    status.className = 'ach-status';
+    status.textContent = a.unlocked ? '✓ 已解鎖' : a.progressText;
+
+    card.append(top, desc, status);
+    return card;
+  }));
+}
+
+function computeWeakKeys(data = progressData, limit = 5){
+  const entries = Object.entries(data.charStats || {});
+  if(entries.length < 3)return [];
+  const agg = new Map();
+  for(const [ch, s] of entries){
+    const code = lookupCangjie(ch, (data.prefs && data.prefs.cjVersion) || 'cj3');
+    if(!code)continue;
+    const avgCharSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
+    for(const k of new Set(code)){
+      const cur = agg.get(k) || {key:k, totalSec:0, charCount:0, errs:0, skips:0};
+      cur.totalSec += avgCharSec;
+      cur.charCount += 1;
+      cur.errs += s.corrections;
+      cur.skips += s.skipped;
+      agg.set(k, cur);
+    }
+  }
+  return [...agg.values()]
+    .map(item => {
+      const avgSec = item.totalSec / Math.max(1, item.charCount);
+      const score = item.skips * 16 + item.errs * 5 + avgSec;
+      return {
+        ...item,
+        radical: KEY_TO_RADICAL[item.key] || '',
+        isRightHand: RIGHT_HAND_KEYS.has(item.key),
+        avgSec,
+        score
+      };
+    })
+    .filter(x => x.errs > 0 || x.skips > 0 || x.avgSec >= 2.2)
+    .sort((a, b) => b.score - a.score || b.charCount - a.charCount)
+    .slice(0, limit);
+}
+
+function renderWeakKeys(){
+  const list = computeWeakKeys(progressData, 5);
+  const weakSet = new Set(list.map(x => x.key));
+  $('setupKeyboard').querySelectorAll('[data-kbd-key]').forEach(el => {
+    el.classList.toggle('kbd-weak', weakSet.has(el.dataset.kbdKey));
+  });
+  if(!list.length){
+    show('weakKeysSection', false);
+    return;
+  }
+  show('weakKeysSection', true);
+  $('weakKeysList').replaceChildren(...list.map(item => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'weak-chip';
+    chip.title = `點擊即刻專練「${item.key.toUpperCase()} ${item.radical}」常用字`;
+    const kStrong = document.createElement('strong');
+    kStrong.textContent = `${item.key.toUpperCase()} ${item.radical}`;
+    const meta = document.createElement('span');
+    const detail = [item.isRightHand ? '右手' : '左手', `均 ${item.avgSec.toFixed(1)}s`];
+    if(item.errs > 0)detail.push(`${item.errs}錯`);
+    if(item.skips > 0)detail.push(`${item.skips}跳`);
+    meta.textContent = detail.join(' · ');
+    chip.append(kStrong, meta);
+    chip.addEventListener('click', () => startKeyDrill(item.key));
+    return chip;
+  }));
+}
+
+function renderProgress(){
+  renderDailyGoal();
+  applyPrefsToUI();
+
+  const assessment = rankAssessment();
+  const {tier, next} = assessment;
+  $('rankName').textContent = assessment.ready ? '近期段位・' + tier.name : '段位評定中';
+  $('xpTotal').textContent = progressData.xp + ' XP・練習量';
+  $('xpProgress').max = 5;
+  $('xpProgress').value = assessment.rounds.length;
+  $('nextRank').textContent = `累積 ${progressData.rounds} 輪・評定練習 ${assessment.rounds.length}/5 輪・不同句子 ${assessment.distinct}/3（至少）`;
+  renderWindow(assessment.rounds);
+
+  $('rankStats').textContent = assessment.rounds.length
+    ? `評定窗口：平均 ${assessment.average.toFixed(1)} 字／分・最慢一輪 ${assessment.minimum.toFixed(1)} 字／分・修正 ${assessment.errors} 次・` + (assessment.allComplete ? '全部完成' : '有跳過字，需以之後完整練習更新窗口')
+    : '完成至少10字、8個不同字的句子，並且不使用提示，即可累積評定練習。';
+  $('rankGoal').textContent = next
+    ? `下一段「${next.name}」：最近5輪、至少3句、全部完成；平均 ≥${next.average}、每輪 ≥${next.minimum} 字／分，合計修正 ≤${next.errors} 次。`
+    : '已達最高近期段位；繼續保持準確與速度。';
+
+  renderVocabulary();
+  renderAchievements();
+  renderWeakChars();
+  renderWeakKeys();
+  renderHistory();
+
+  $('storageNote').textContent = storageAvailable
+    ? '成績與筆記只儲存在這個瀏覽器。清除瀏覽資料會移除紀錄；可使用上方 JSON 備份。'
+    : '這個瀏覽器暫時無法儲存；成績只在本頁保留，關閉前請複製或匯出備份。';
+}
+
+function renderHistory(){
+  const filter = $('historyFilter').value;
+  const filtered = progressData.history
+    .filter(r => filter === 'all' ? true : filter === 'nohint' ? !r.hint : r.hint)
+    .slice()
+    .reverse();
+
+  if(!filtered.length){
+    $('historySummary').textContent = '暫時沒有練習紀錄。完成一輪後這裡會顯示速度與準確度變化。';
+    $('historyRows').replaceChildren();
+    return;
+  }
+
+  const recent = filtered.slice(0, 10);
+  const totalDone = recent.reduce((sum, r) => sum + Math.max(0, r.count - r.skipped), 0);
+  const totalSec = recent.reduce((sum, r) => sum + r.seconds, 0);
+  const avgCpm = totalSec > 0 ? totalDone * 60 / totalSec : 0;
+
+  const cleanNoHint = progressData.history.filter(r => !r.hint && r.skipped === 0 && r.count >= 5);
+  const bestCpm = cleanNoHint.length ? Math.max(...cleanNoHint.map(r => r.count * 60 / r.seconds)) : null;
+
+  let summary = `近 ${recent.length} 輪平均 ${avgCpm.toFixed(1)} 字／分`;
+  if(bestCpm !== null)summary += ` · 個人最快（≥5字無提示）${bestCpm.toFixed(1)} 字／分`;
+  summary += ` · 共 ${filtered.length} 輪（顯示最新 10 輪）`;
+  $('historySummary').textContent = summary;
+
+  $('historyRows').replaceChildren(...recent.map(r => {
+    const tr = document.createElement('tr');
+    if(r.id === currentRunId)tr.className = 'row-current';
+
+    const tdDate = document.createElement('td');
+    tdDate.textContent = new Date(r.date).toLocaleString('zh-HK', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+
+    const tdPrompt = document.createElement('td');
+    const pSpan = document.createElement('span');
+    pSpan.className = 'history-prompt';
+    pSpan.title = r.prompt;
+    pSpan.textContent = r.prompt;
+    tdPrompt.append(pSpan);
+    if(r.hint){
+      const tag = document.createElement('span');
+      tag.className = 'hint-tag';
+      tag.textContent = '提示';
+      tdPrompt.append(tag);
+    }
+
+    const done = Math.max(0, r.count - r.skipped);
+    const tdDone = document.createElement('td');
+    tdDone.textContent = r.skipped === 0 ? `${r.count}字` : `${done}/${r.count}字`;
+
+    const tdCpm = document.createElement('td');
+    tdCpm.textContent = (done * 60 / r.seconds).toFixed(1);
+
+    const tdErr = document.createElement('td');
+    tdErr.textContent = String(r.corrections);
+
+    const tdAct = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mini-btn';
+    btn.textContent = '再練';
+    btn.addEventListener('click', () => {
+      $('prompt').value = r.prompt;
+      updatePromptMeta();
+      start();
+    });
+    tdAct.append(btn);
+
+    tr.append(tdDate, tdPrompt, tdDone, tdCpm, tdErr, tdAct);
+    return tr;
+  }));
+}
+
+function refreshReward(){
+  const run = progressData.history.find(r => r.id === currentRunId);
+  if(!run)return;
+  const done = Math.max(0, run.count - run.skipped);
+  const runCpm = done > 0 ? done * 60 / run.seconds : 0;
+  const peers = progressData.history.filter(r => r.id !== run.id && r.hint === run.hint && r.skipped === 0 && r.count >= 5);
+  const prevBestCpm = peers.length ? Math.max(...peers.map(r => r.count * 60 / r.seconds)) : null;
+  const recentPeers = peers.slice(-10);
+  const recentDone = recentPeers.reduce((sum, r) => sum + r.count, 0);
+  const recentSec = recentPeers.reduce((sum, r) => sum + r.seconds, 0);
+  const recentAvgCpm = recentSec > 0 ? recentDone * 60 / recentSec : null;
+  const isNewBest = run.skipped === 0 && run.count >= 5 && prevBestCpm !== null && runCpm > prevBestCpm;
+
+  $('rewardTitle').textContent = isNewBest
+    ? '刷新個人最快速度！'
+    : run.skipped === 0 && run.corrections === 0
+      ? '全字完成・零修正！'
+      : '這輪練習完成了！';
+
+  if(run.skipped === 0){
+    if(isNewBest){
+      $('rewardText').textContent = `速度 ${runCpm.toFixed(1)} 字／分・比上次紀錄快了 ${(runCpm - prevBestCpm).toFixed(1)} 字／分`;
+    }else if(recentAvgCpm !== null){
+      const delta = runCpm - recentAvgCpm;
+      $('rewardText').textContent = delta >= 0.5
+        ? `速度 ${runCpm.toFixed(1)} 字／分・高於近期平均 +${delta.toFixed(1)} 字／分`
+        : `速度 ${runCpm.toFixed(1)} 字／分・近期平均 ${recentAvgCpm.toFixed(1)} 字／分`;
+    }else{
+      $('rewardText').textContent = `速度 ${runCpm.toFixed(1)} 字／分・首輪完整紀錄已建立`;
+    }
+  }else{
+    $('rewardText').textContent = `完成 ${done}/${run.count} 字（${runCpm.toFixed(1)} 字／分），跳過字可以下輪再練。`;
+  }
+
+  const runIndex = progressData.history.findIndex(r => r.id === run.id);
+  const before = rankAssessment(progressData.history.slice(0, runIndex));
+  const after = rankAssessment(progressData.history.slice(0, runIndex + 1));
+  const comboNote = maxCombo >= 2 ? `・最高連對 ${maxCombo} 字` : '';
+  $('earnedXp').textContent = `+${run.earned} XP${comboNote}` + (after.level > before.level ? `・達到「${after.tier.name}」` : '');
+
+  const milestonesEl = $('rewardMilestones');
+  const pills = [];
+  if(lastRoundNewSprintTier){
+    const p = document.createElement('span');
+    p.className = 'milestone-pill';
+    p.textContent = `${lastRoundNewSprintTier.icon} 今日衝刺達成：${lastRoundNewSprintTier.name}（${lastRoundNewSprintTier.target} 字）`;
+    pills.push(p);
+  }
+  for(const m of lastRoundNewDailyMicros){
+    const p = document.createElement('span');
+    p.className = 'milestone-pill';
+    p.textContent = `${m.icon} 今日微成就：${m.name}`;
+    pills.push(p);
+  }
+  if(lastRoundVocabDelta > 0){
+    const p = document.createElement('span');
+    p.className = 'milestone-pill';
+    p.textContent = `📖 估計已學會字庫 +${lastRoundVocabDelta} 字（共 ${lastRoundLearnedTotal} 字）`;
+    pills.push(p);
+  }
+  for(const b of lastRoundNewlyUnlocked){
+    const p = document.createElement('span');
+    p.className = 'milestone-pill ach';
+    p.textContent = `🏆 解鎖成就：${b.icon} ${b.name}`;
+    pills.push(p);
+  }
+  milestonesEl.replaceChildren(...pills);
+  milestonesEl.hidden = pills.length === 0;
+}
+
+function celebrate(){
+  const layer = $('confetti');
+  clearTimeout(confettiTimer);
+  layer.replaceChildren();
+  $('reward').classList.remove('pop');
+  void $('reward').offsetWidth;
+  $('reward').classList.add('pop');
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const colors = ['#e7bb30', '#557a50', '#8daee0', '#e6a183'];
+  for(let i = 0; i < 36; i++){
+    const bit = document.createElement('i');
+    bit.style.left = Math.random() * 100 + '%';
+    bit.style.background = colors[i % colors.length];
+    bit.style.setProperty('--drift', (Math.random() - .5) * 180 + 'px');
+    bit.style.animationDelay = Math.random() * .3 + 's';
+    layer.append(bit);
+  }
+  confettiTimer = setTimeout(() => layer.replaceChildren(), 2200);
+}
+
+function applyCharStats(runRecords, direction = 1){
+  if(!progressData.charStats)progressData.charStats = {};
+  for(const rec of runRecords){
+    const ch = rec.char;
+    if(!/^\p{Script=Han}$/u.test(ch))continue;
+    const prev = progressData.charStats[ch] || {attempts:0, completed:0, skipped:0, seconds:0, corrections:0};
+    prev.attempts = Math.max(0, prev.attempts + direction);
+    prev.completed = Math.max(0, prev.completed + (rec.skipped ? 0 : direction));
+    prev.skipped = Math.max(0, prev.skipped + (rec.skipped ? direction : 0));
+    prev.seconds = Math.max(0, prev.seconds + direction * rec.seconds);
+    prev.corrections = Math.max(0, prev.corrections + direction * rec.corrections);
+    if(prev.attempts <= 0){
+      delete progressData.charStats[ch];
+    }else{
+      progressData.charStats[ch] = prev;
+    }
+  }
+}
+
+function recordRound(seconds){
+  const savedPrefs = progressData.prefs;
+  progressData = readProgress();
+  progressData.prefs = savedPrefs;
+  const prevVocab = estimateVocabulary(progressData);
+  const prevUnlocked = new Set(computeAchievements(progressData).filter(b => b.unlocked).map(b => b.id));
+  const prevSprint = computeTodaySprint(progressData);
+  const prevDailyMicroIds = new Set(prevSprint.micros.filter(m => m.done).map(m => m.id));
+  const prevTierTarget = prevSprint.currentTier ? prevSprint.currentTier.target : 0;
+
+  const skipped = records.filter(r => r.skipped).length;
+  const done = chars.length - skipped;
+  const errors = records.reduce((sum, r) => sum + r.corrections, 0);
+  const earned = done ? done * 2 + 10 + (skipped === 0 ? 10 + (errors === 0 ? 10 : 0) : 0) : 0;
+  progressData.xp += earned;
+  progressData.rounds++;
+  const run = {
+    id: makeId(),
+    date: Date.now(),
+    prompt: chars.join(''),
+    seconds: Math.max(.001, seconds),
+    count: chars.length,
+    skipped,
+    corrections: errors,
+    hint: $('practiceHint').checked,
+    earned,
+    maxCombo
+  };
+  currentRunId = run.id;
+  currentRunRecords = records.map(r => ({...r}));
+  applyCharStats(currentRunRecords, 1);
+  progressData.history.push(run);
+  progressData.history = progressData.history.slice(-2000);
+  saveProgress();
+
+  const nextVocab = estimateVocabulary(progressData);
+  lastRoundLearnedTotal = nextVocab.learnedCount;
+  lastRoundVocabDelta = Math.max(0, nextVocab.learnedCount - prevVocab.learnedCount);
+  lastRoundNewlyUnlocked = computeAchievements(progressData).filter(b => b.unlocked && !prevUnlocked.has(b.id));
+
+  const nextSprint = computeTodaySprint(progressData);
+  lastRoundNewDailyMicros = nextSprint.micros.filter(m => m.done && !prevDailyMicroIds.has(m.id));
+  lastRoundNewSprintTier = nextSprint.currentTier && nextSprint.currentTier.target > prevTierTarget
+    ? nextSprint.currentTier
+    : null;
+
+  $('resultHint').checked = run.hint;
+  show('ranking', true);
+  renderProgress();
+  refreshReward();
+  celebrate();
+}
+
+function updatePracticeCharHelpers(){
+  const ch = chars[index];
+  const note = running && ch ? progressData.charNotes[ch] : '';
+  show('peekNoteBtn', Boolean(note));
+  show('peekNoteBox', false);
+  $('peekNoteBox').textContent = '';
+}
+
+function updateComboBadge(){
+  const badge = $('comboBadge');
+  if(running && combo >= 2){
+    badge.textContent = `✦ 連對 ${combo} 字`;
+    badge.hidden = false;
+  }else{
+    badge.hidden = true;
+  }
+}
+
+function renderSentenceWindow(){
+  if(progressData.prefs.zenMode){
+    const startIdx = Math.max(0, index - 1);
+    const endIdx = Math.min(chars.length - 1, index + 1);
+    const nodes = [];
+    if(startIdx > 0){
+      const pre = document.createElement('span');
+      pre.className = 'zen-ellipsis';
+      pre.textContent = '…';
+      nodes.push(pre);
+    }
+    for(let i = startIdx; i <= endIdx; i++){
+      const el = document.createElement('span');
+      el.textContent = chars[i];
+      el.className = i < index ? 'done' : i === index ? 'current' : '';
+      if(records[i]?.skipped){
+        el.classList.add('skipped-char');
+        el.title = '已跳過';
+      }
+      nodes.push(el);
+    }
+    if(endIdx < chars.length - 1){
+      const post = document.createElement('span');
+      post.className = 'zen-ellipsis';
+      post.textContent = '…';
+      nodes.push(post);
+    }
+    $('sentence').replaceChildren(...nodes);
+  }else{
+    $('sentence').replaceChildren(...chars.map((c, i) => {
+      const el = document.createElement('span');
+      el.textContent = c;
+      el.className = i < index ? 'done' : i === index ? 'current' : '';
+      if(records[i]?.skipped){
+        el.classList.add('skipped-char');
+        el.title = '已跳過';
+      }
+      return el;
+    }));
+  }
+}
+
+function draw(){
+  $('position').textContent = `第 ${index + 1} / ${chars.length} 字`;
+  const targetEl = $('target');
+  targetEl.textContent = chars[index];
+  targetEl.classList.remove('step-in');
+  void targetEl.offsetWidth;
+  targetEl.classList.add('step-in');
+  $('progress').value = index;
+
+  renderSentenceWindow();
+  updatePracticeCharHelpers();
+  updateComboBadge();
+}
+
+function stopBreathing(){
+  clearInterval(breatheTimer);
+  breatheTimer = null;
+  show('breatheBox', false);
+}
+
+function start(){
+  resetInputValidation();
+  chars = extractHanChars($('prompt').value);
+  if(!chars.length){
+    updatePromptMeta();
+    $('prompt').focus();
+    return;
+  }
+  stopBreathing();
+  currentRunId = null;
+  currentRunRecords = [];
+  lastRoundNewlyUnlocked = [];
+  lastRoundNewDailyMicros = [];
+  lastRoundNewSprintTier = null;
+  lastRoundVocabDelta = 0;
+  lastRoundLearnedTotal = 0;
+  editingResultChar = '';
+  $('practiceHint').checked = false;
+  $('discard').disabled = false;
+  $('resultHint').disabled = false;
+  show('ranking', false);
+  index = 0;
+  records = [];
+  corrections = 0;
+  combo = 0;
+  maxCombo = 0;
+  stuckShown = false;
+  lastRejected = '';
+  composing = false;
+  running = false;
+  preparing = true;
+  clearInterval(timer);
+  $('skip').disabled = true;
+  $('skip').classList.remove('skip-highlight');
+  show('stuckNudge', false);
+  show('peekNoteBtn', false);
+  show('peekNoteBox', false);
+  show('practiceRadicals', false);
+  $('toggleRadicalPractice').setAttribute('aria-pressed', 'false');
+  $('comboBadge').hidden = true;
+  $('copy').textContent = '複製成績';
+  $('copyTop').textContent = '複製成績';
+  $('clock').textContent = '尚未計時';
+  show('wordClockWrap', false);
+  $('phaseBadge').textContent = '準備階段';
+  $('phaseBadge').className = 'phase-badge prep';
+  show('prepActions', true);
+
+  show('setup', false);
+  show('results', false);
+  show('practice', true);
+  applyPrefsToUI();
+  $('progress').max = chars.length;
+  $('progress').value = 0;
+  $('entry').value = '';
+  $('entry').placeholder = '切換倉頡後按 Enter';
+  $('position').textContent = `共 ${chars.length} 字 · 準備輸入法`;
+  $('target').textContent = '準備';
+  $('sentence').replaceChildren();
+  setStatus('先切換到中文倉頡；可以試打，清空輸入框後按 Enter 或點擊下方按鈕開始。準備期間不計時。');
+  $('entry').focus();
+}
+
+function begin(){
+  if(!preparing || composing)return;
+  resetInputValidation();
+  preparing = false;
+  running = true;
+  stuckShown = false;
+  $('skip').disabled = false;
+  $('entry').value = '';
+  $('entry').placeholder = '輸入上方的字';
+  $('phaseBadge').textContent = '計時中';
+  $('phaseBadge').className = 'phase-badge live';
+  show('prepActions', false);
+  applyPrefsToUI();
+  setStatus('慢慢拆，先求準確。');
+  draw();
+  started = wordStarted = performance.now();
+  $('clock').textContent = '0.0 秒';
+  $('wordClock').textContent = '0.0 秒';
+  timer = setInterval(() => {
+    const now = performance.now();
+    $('clock').textContent = ((now - started) / 1000).toFixed(1) + ' 秒';
+    $('wordClock').textContent = ((now - wordStarted) / 1000).toFixed(1) + ' 秒';
+    if(running && progressData.prefs.stuckNudge && !stuckShown && (now - wordStarted) >= 12000){
+      stuckShown = true;
+      show('stuckNudge', true);
+      $('skip').classList.add('skip-highlight');
+    }
+  }, 100);
+  $('entry').focus();
+}
+
+function triggerShake(){
+  const entry = $('entry');
+  entry.classList.remove('shake');
+  void entry.offsetWidth;
+  entry.classList.add('shake');
+}
+
+function resetInputValidation(){
+  clearTimeout(pendingValidation);
+  pendingValidation = null;
+  pendingCompositionText = null;
+  compositionCommitGuard = null;
+}
+
+// IMEs can emit compositionend before the final input event. Do not clear the
+// field or advance the target in the middle of that transaction.
+function queueInputValidation(){
+  clearTimeout(pendingValidation);
+  const targetIndex = index;
+  pendingValidation = setTimeout(() => {
+    pendingValidation = null;
+    if(!running || composing || index !== targetIndex)return;
+    const value = $('entry').value.trim();
+    if(pendingCompositionText !== null){
+      // Check the final committed text, not an earlier candidate still in DOM.
+      const committed = pendingCompositionText;
+      pendingCompositionText = null;
+      if(value !== committed)return;
+      compositionCommitGuard = {value:committed, cancelled:false, accepted:false};
+    }
+    accept();
+    if(compositionCommitGuard)compositionCommitGuard.accepted = index !== targetIndex;
+  }, 0);
+}
+
+function accept(){
+  if(!running || composing)return;
+  const value = $('entry').value.trim();
+  if(!value){
+    lastRejected = '';
+    return;
+  }
+  // Some input methods expose Latin codes without composition events.
+  // Validate only Han text; raw codes and mixed pre-edit text are not answers.
+  if(!/^\p{Script=Han}+$/u.test(value)){
+    lastRejected = '';
+    setStatus('字碼輸入中，選定中文字後才核對。', 'warn');
+    return;
+  }
+  if(value !== chars[index]){
+    if(value !== lastRejected){
+      corrections++;
+      combo = 0;
+      updateComboBadge();
+      lastRejected = value;
+      triggerShake();
+      playCue('err');
+    }
+    setStatus(`輸入了「${value}」，目標是「${chars[index]}」，請清除後再試。計時會繼續。`, 'error');
+    return;
+  }
+  advance(false);
+}
+
+function advance(skipped){
+  if(!running || composing)return;
+  if(skipped && pendingCompositionText !== null){
+    compositionCommitGuard = {value:pendingCompositionText, cancelled:false, accepted:true};
+  }
+  clearTimeout(pendingValidation);
+  pendingValidation = null;
+  pendingCompositionText = null;
+  const now = performance.now();
+  const cleanHit = !skipped && corrections === 0;
+  records.push({
+    char: chars[index],
+    seconds: (now - wordStarted) / 1000,
+    corrections,
+    skipped
+  });
+  if(cleanHit){
+    combo++;
+    if(combo > maxCombo)maxCombo = combo;
+    playCue('hit', combo);
+  }else{
+    combo = 0;
+  }
+  index++;
+  corrections = 0;
+  stuckShown = false;
+  lastRejected = '';
+  $('entry').value = '';
+  show('stuckNudge', false);
+  $('skip').classList.remove('skip-highlight');
+
+  if(index === chars.length){
+    playCue('finish');
+    finish(now);
+    return;
+  }
+  draw();
+  wordStarted = performance.now();
+  $('wordClock').textContent = '0.0 秒';
+
+  let msg = skipped ? '已標記跳過，繼續下一字。' : '已記錄，繼續下一字。';
+  if(!skipped){
+    const remaining = chars.length - index;
+    if(chars.length >= 6 && remaining === 2){
+      msg = '最後 2 字，快完成了！';
+    }else if(chars.length >= 6 && index === Math.floor(chars.length / 2)){
+      msg = '過半啦，保持節奏！';
+    }else if(combo >= 3){
+      msg = `連對 ${combo} 字，手感很好！`;
+    }
+  }
+  setStatus(msg, skipped ? 'warn' : 'ok');
+  $('entry').focus();
+}
+
+function openResultNoteEditor(ch){
+  editingResultChar = ch;
+  $('noteCharLabel').textContent = ch;
+  $('noteInput').value = progressData.charNotes[ch] || '';
+  renderCodePreview('noteCodePreview', ch);
+  show('noteEditor', true);
+  const completed = currentRunRecords.filter(r => !r.skipped);
+  const avgCompleted = completed.length ? completed.reduce((s, r) => s + r.seconds, 0) / completed.length : 0;
+  renderHeatmap(currentRunRecords, avgCompleted);
+  $('noteInput').focus();
+}
+
+function renderHeatmap(runRecords, avgSec){
+  $('resultSentence').replaceChildren(...runRecords.map(r => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    let cls = 'tile ';
+    if(r.skipped){
+      cls += 'skipped';
+    }else if(r.corrections === 0 && avgSec > 0 && r.seconds <= avgSec * 0.8){
+      cls += 'fast';
+    }else if(r.corrections > 0 || (avgSec > 0 && r.seconds > avgSec * 1.35)){
+      cls += 'slow';
+    }else{
+      cls += 'normal';
+    }
+    if(editingResultChar === r.char)cls += ' selected';
+    tile.className = cls;
+    tile.title = progressData.charNotes[r.char]
+      ? `筆記：${progressData.charNotes[r.char]}（點擊編輯）`
+      : '點擊記錄此字的個人拆碼筆記';
+
+    if(progressData.charNotes[r.char]){
+      const dot = document.createElement('span');
+      dot.className = 'tile-note-dot';
+      dot.textContent = '✎';
+      tile.append(dot);
+    }
+
+    const ch = document.createElement('span');
+    ch.className = 'tile-char';
+    ch.textContent = r.char;
+
+    const tm = document.createElement('span');
+    tm.className = 'tile-time';
+    tm.textContent = r.skipped ? '跳過' : r.seconds.toFixed(1) + 's';
+
+    tile.append(ch, tm);
+    if(r.corrections > 0){
+      const err = document.createElement('span');
+      err.className = 'tile-err';
+      err.textContent = r.corrections + '錯';
+      tile.append(err);
+    }
+    tile.addEventListener('click', () => openResultNoteEditor(r.char));
+    return tile;
+  }));
+}
+
+function getRoundWeakChars(runRecords, limit = 8){
+  const seen = new Set();
+  const list = [];
+  const pushUnique = ch => {
+    if(!seen.has(ch) && list.length < limit){
+      seen.add(ch);
+      list.push(ch);
+    }
+  };
+  runRecords.filter(r => r.skipped).forEach(r => pushUnique(r.char));
+  runRecords.filter(r => !r.skipped && r.corrections > 0)
+    .sort((a, b) => b.corrections - a.corrections || b.seconds - a.seconds)
+    .forEach(r => pushUnique(r.char));
+  runRecords.filter(r => !r.skipped)
+    .sort((a, b) => b.seconds - a.seconds)
+    .forEach(r => pushUnique(r.char));
+  return list;
+}
+
+function finish(now){
+  running = false;
+  clearInterval(timer);
+  show('practice', false);
+  show('results', true);
+  show('noteEditor', false);
+  $('nextPromptInput').value = '';
+  updateNextPromptHint();
+  applyPrefsToUI();
+
+  const seconds = (now - started) / 1000;
+  const completed = records.filter(r => !r.skipped);
+  const skipped = records.filter(r => r.skipped);
+  const activeSeconds = completed.reduce((sum, r) => sum + r.seconds, 0);
+  const avgCompleted = completed.length ? activeSeconds / completed.length : 0;
+  const cpm = activeSeconds > 0 ? (completed.length * 60 / activeSeconds).toFixed(1) : '—';
+  const skippedText = skipped.length
+    ? `跳過 ${skipped.length} 字：${skipped.map(r => r.char).join('、')}（用時 ${skipped.reduce((sum, r) => sum + r.seconds, 0).toFixed(1)}秒）`
+    : '跳過 0 字';
+
+  currentRunRecords = records.map(r => ({...r}));
+  renderHeatmap(records, avgCompleted);
+  $('total').textContent = seconds.toFixed(1);
+  $('speed').textContent = cpm;
+  $('count').textContent = `${completed.length} / ${chars.length}`;
+  $('skipped').textContent = skippedText;
+
+  const slow = [...completed].sort((a, b) => b.seconds - a.seconds).slice(0, 3);
+  $('slowest').textContent = slow.length
+    ? '已完成字中較慢的字：' + slow.map(r => `${r.char}（${r.seconds.toFixed(1)}秒）`).join('、')
+    : '今輪未有完成輸入的字。';
+
+  const maxSec = Math.max(0.1, ...records.map(r => r.seconds));
+  $('rows').replaceChildren(...records.map((r, i) => {
+    const tr = document.createElement('tr');
+    if(r.skipped)tr.className = 'row-skip';
+    else if(r.corrections > 0)tr.className = 'row-warn';
+
+    [i + 1, r.char, r.skipped ? '跳過' : '完成'].forEach(v => {
+      const td = document.createElement('td');
+      td.textContent = v;
+      tr.append(td);
+    });
+
+    const tdTime = document.createElement('td');
+    const wrap = document.createElement('div');
+    wrap.className = 'time-cell';
+    const num = document.createElement('span');
+    num.textContent = r.seconds.toFixed(2);
+    const barWrap = document.createElement('div');
+    barWrap.className = 'time-bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'time-bar';
+    bar.style.width = Math.min(100, Math.round(r.seconds / maxSec * 100)) + '%';
+    barWrap.append(bar);
+    wrap.append(num, barWrap);
+    tdTime.append(wrap);
+    tr.append(tdTime);
+
+    const tdErr = document.createElement('td');
+    tdErr.textContent = r.corrections;
+    tr.append(tdErr);
+    return tr;
+  }));
+
+  const weakChars = getRoundWeakChars(records);
+  $('drillWeak').hidden = records.length < 2 || weakChars.length === 0;
+
+  $('report').value = `倉頡逐字練習 V2\n題目：${chars.join('')}\n總時間：${seconds.toFixed(1)}秒\n完成：${completed.length}/${chars.length}字\n${skippedText}\n成功輸入速度（不含跳過字及其用時）：${cpm}字／分鐘\n`
+    + records.map((r, i) => `${i + 1}. ${r.char}：${r.skipped ? '跳過；' : ''}${r.seconds.toFixed(2)}秒；修正 ${r.corrections}次`).join('\n');
+  reportBase = $('report').value;
+  recordRound(seconds);
+  updateReportHint();
+}
+
+function updateReportHint(){
+  $('report').value = reportBase + '\n字碼提示：' + ($('resultHint').checked ? '有使用' : '沒有使用');
+}
+
+function setBackupStatus(text, ok){
+  const el = $('backupStatus');
+  el.textContent = text;
+  el.className = 'backup-msg ' + (ok ? 'ok' : 'err');
+}
+
+function saveCharNote(ch, text, isWeakPanel){
+  if(!/^\p{Script=Han}$/u.test(ch))return;
+  const trimmed = text.trim().slice(0, 60);
+  if(trimmed){
+    progressData.charNotes[ch] = trimmed;
+  }else{
+    delete progressData.charNotes[ch];
+  }
+  saveProgress();
+  if(isWeakPanel){
+    show('weakNoteEditor', false);
+    editingWeakChar = '';
+  }else{
+    show('noteEditor', false);
+    editingResultChar = '';
+  }
+  if(!$('results').hidden && currentRunRecords.length){
+    const completed = currentRunRecords.filter(r => !r.skipped);
+    const avgCompleted = completed.length ? completed.reduce((s, r) => s + r.seconds, 0) / completed.length : 0;
+    renderHeatmap(currentRunRecords, avgCompleted);
+  }
+  renderWeakChars();
+  renderAchievements();
+}
+
+// Event bindings
+$('prompt').addEventListener('input', updatePromptMeta);
+
+$('examDateInput').addEventListener('change', () => {
+  const val = $('examDateInput').value;
+  progressData.prefs.examDate = /^\d{4}-\d{2}-\d{2}$/.test(val) || val === '' ? val : DEFAULT_PREFS.examDate;
+  saveProgress();
+  renderDailyGoal();
+});
+
+document.querySelectorAll('[data-pref]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.pref;
+    if(!(key in progressData.prefs))return;
+    progressData.prefs[key] = !progressData.prefs[key];
+    saveProgress();
+    applyPrefsToUI();
+    if(!$('practice').hidden && (preparing || running))$('entry').focus();
+  });
+});
+
+document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    progressData.prefs.cjVersion = progressData.prefs.cjVersion === 'cj5' ? 'cj3' : 'cj5';
+    saveProgress();
+    applyPrefsToUI();
+    renderWeakKeys();
+    if(!$('noteEditor').hidden && editingResultChar)renderCodePreview('noteCodePreview', editingResultChar);
+    if(!$('weakNoteEditor').hidden && editingWeakChar)renderCodePreview('weakNoteCodePreview', editingWeakChar);
+    if(!$('practice').hidden && (preparing || running))$('entry').focus();
+  });
+});
+
+$('quickRightHand').onclick = () => {
+  const picked = pickRightHandChars(6);
+  if(!picked.length)return;
+  $('prompt').value = picked.join('');
+  updatePromptMeta();
+  start();
+};
+
+$('drillWeakKeys').onclick = () => {
+  const list = computeWeakKeys(progressData, 1);
+  if(list.length)startKeyDrill(list[0].key);
+};
+
+$('quickWarmup').onclick = () => {
+  const pool = [...bank.short, ...bank.rank];
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  $('prompt').value = extractHanChars(pick).slice(0, 5).join('');
+  updatePromptMeta();
+  start();
+};
+
+$('quickRank').onclick = () => {
+  const pick = bank.rank[Math.floor(Math.random() * bank.rank.length)];
+  $('category').value = 'rank';
+  $('prompt').value = pick;
+  updatePromptMeta();
+  start();
+};
+
+$('quickWeak').onclick = () => {
+  const top = getTopWeakChars(5).map(x => x.char);
+  const charsList = top.length ? top : extractHanChars(bank.weak[Math.floor(Math.random() * bank.weak.length)]).slice(0, 5);
+  $('prompt').value = charsList.join('');
+  updatePromptMeta();
+  start();
+};
+
+$('peekNoteBtn').onclick = () => {
+  const ch = chars[index];
+  const note = progressData.charNotes[ch];
+  if(!note)return;
+  $('peekNoteBox').textContent = `我的拆碼筆記（${ch}）：${note}`;
+  show('peekNoteBox', true);
+  $('practiceHint').checked = true;
+  $('entry').focus();
+};
+
+$('toggleRadicalPractice').onclick = () => {
+  const willShow = $('practiceRadicals').hidden;
+  show('practiceRadicals', willShow);
+  $('toggleRadicalPractice').setAttribute('aria-pressed', String(willShow));
+  if(willShow && running){
+    $('practiceHint').checked = true;
+  }
+  $('entry').focus();
+};
+
+$('saveNoteBtn').onclick = () => saveCharNote(editingResultChar, $('noteInput').value, false);
+$('clearNoteBtn').onclick = () => saveCharNote(editingResultChar, '', false);
+$('closeNoteEditor').onclick = () => {
+  editingResultChar = '';
+  show('noteEditor', false);
+  const completed = currentRunRecords.filter(r => !r.skipped);
+  const avgCompleted = completed.length ? completed.reduce((s, r) => s + r.seconds, 0) / completed.length : 0;
+  renderHeatmap(currentRunRecords, avgCompleted);
+};
+
+$('saveWeakNoteBtn').onclick = () => saveCharNote(editingWeakChar, $('weakNoteInput').value, true);
+$('clearWeakNoteBtn').onclick = () => saveCharNote(editingWeakChar, '', true);
+$('closeWeakNoteEditor').onclick = () => {
+  editingWeakChar = '';
+  show('weakNoteEditor', false);
+  renderWeakChars();
+};
+
+$('breatheBtn').onclick = () => {
+  if(!$('breatheBox').hidden){
+    stopBreathing();
+    return;
+  }
+  let left = 30;
+  const updateBreathe = () => {
+    const cycle = (30 - left) % 10;
+    const orb = $('breatheOrb');
+    orb.textContent = left;
+    if(cycle < 4){
+      orb.className = 'breathe-orb inhale';
+      $('breatheCue').textContent = '慢慢吸氣（4 秒）';
+    }else if(cycle < 6){
+      orb.className = 'breathe-orb hold';
+      $('breatheCue').textContent = '輕輕停留（2 秒）';
+    }else{
+      orb.className = 'breathe-orb exhale';
+      $('breatheCue').textContent = '緩緩呼氣（4 秒）';
+    }
+  };
+  show('breatheBox', true);
+  updateBreathe();
+  breatheTimer = setInterval(() => {
+    left--;
+    if(left <= 0){
+      stopBreathing();
+      return;
+    }
+    updateBreathe();
+  }, 1000);
+};
+$('breatheStop').onclick = stopBreathing;
+
+$('resultHint').addEventListener('change', () => {
+  const savedPrefs = progressData.prefs;
+  progressData = readProgress();
+  progressData.prefs = savedPrefs;
+  const run = progressData.history.find(r => r.id === currentRunId);
+  if(!run)return;
+  run.hint = $('resultHint').checked;
+  saveProgress();
+  renderProgress();
+  refreshReward();
+  updateReportHint();
+});
+
+$('historyFilter').addEventListener('change', renderHistory);
+
+$('discard').onclick = () => {
+  const savedPrefs = progressData.prefs;
+  progressData = readProgress();
+  progressData.prefs = savedPrefs;
+  const run = progressData.history.find(r => r.id === currentRunId);
+  if(!run)return;
+  progressData.history = progressData.history.filter(r => r.id !== currentRunId);
+  progressData.xp = Math.max(0, progressData.xp - (Number.isFinite(run.earned) ? run.earned : 0));
+  progressData.rounds = Math.max(0, progressData.rounds - 1);
+  if(currentRunRecords.length){
+    applyCharStats(currentRunRecords, -1);
+    currentRunRecords = [];
+  }
+  saveProgress();
+  currentRunId = null;
+  lastRoundNewlyUnlocked = [];
+  lastRoundNewDailyMicros = [];
+  lastRoundNewSprintTier = null;
+  lastRoundVocabDelta = 0;
+  lastRoundLearnedTotal = 0;
+  $('discard').disabled = true;
+  $('resultHint').disabled = true;
+  $('rewardTitle').textContent = '這輪不保存';
+  $('rewardText').textContent = '已移除這輪紀錄及經驗值，仍可複製成績。';
+  $('earnedXp').textContent = '不計入累積經驗';
+  $('rewardMilestones').replaceChildren();
+  $('rewardMilestones').hidden = true;
+  renderProgress();
+};
+
+$('entry').addEventListener('compositionstart', () => {
+  resetInputValidation();
+  composing = true;
+  lastRejected = '';
+  $('skip').disabled = true;
+});
+
+$('entry').addEventListener('compositionend', e => {
+  composing = false;
+  $('skip').disabled = !running;
+  const committed = typeof e.data === 'string' ? e.data.trim() : '';
+  if(!committed){
+    // Escape/cancel is not an answer, even if a matching candidate was visible.
+    resetInputValidation();
+    compositionCommitGuard = {value:'', cancelled:true};
+    return;
+  }
+  pendingCompositionText = committed;
+  queueInputValidation();
+});
+
+$('entry').addEventListener('keydown', e => {
+  // A real new keystroke starts a new edit; trailing IME input events do not.
+  if(!composing && !e.isComposing && !e.repeat && !['Shift','Control','Alt','Meta','Enter','Escape'].includes(e.key)){
+    compositionCommitGuard = null;
+  }
+  if(e.key === 'Enter' && preparing && !composing && !e.isComposing && e.keyCode !== 229 && !e.repeat){
+    e.preventDefault();
+    if($('entry').value.trim()){
+      setStatus('請先清空試打內容，再按 Enter 開始（或直接點擊下方按鈕）。', 'warn');
+      return;
+    }
+    begin();
+  }
+});
+
+$('entry').addEventListener('input', e => {
+  if(composing || e.isComposing)return;
+  const guard = compositionCommitGuard;
+  if(guard && (guard.cancelled || (guard.accepted && $('entry').value.trim() === guard.value))){
+    // Some IMEs deliver another final input after compositionend has settled.
+    // It belongs to the previous edit, not the next identical target character.
+    if(!guard.cancelled && guard.accepted){
+      $('entry').value = '';
+    }
+    return;
+  }
+  if(e.inputType === 'insertCompositionText' && pendingCompositionText === null)return;
+  queueInputValidation();
+});
+
+$('entry').addEventListener('paste', e => {
+  e.preventDefault();
+  setStatus('這輪請用倉頡逐字輸入。', 'warn');
+});
+
+$('start').onclick = start;
+$('again').onclick = start;
+$('beginBtn').onclick = () => {
+  if(!preparing || composing)return;
+  $('entry').value = '';
+  begin();
+};
+$('skip').onclick = () => advance(true);
+
+document.addEventListener('keydown', e => {
+  if(!$('practice').hidden && (preparing || running) && progressData.prefs.showKeyboard && !e.ctrlKey && !e.altKey && !e.metaKey){
+    const km = /^Key([A-Z])$/.exec(e.code || '');
+    if(km)flashPracticeKey(km[1].toLowerCase());
+  }
+  if(!running || $('practice').hidden || composing || e.isComposing || e.keyCode === 229 || e.repeat)return;
+  if(e.key === 'Escape'){
+    e.preventDefault();
+    advance(true);
+  }
+});
+
+$('cancel').onclick = () => {
+  resetInputValidation();
+  running = false;
+  preparing = false;
+  clearInterval(timer);
+  show('practice', false);
+  show('setup', true);
+  show('ranking', true);
+  applyPrefsToUI();
+  renderProgress();
+};
+
+$('new').onclick = () => {
+  stopBreathing();
+  show('results', false);
+  show('setup', true);
+  updatePromptMeta();
+  renderDailyGoal();
+};
+
+$('drillWeak').onclick = () => {
+  const weak = getRoundWeakChars(records);
+  if(!weak.length)return;
+  $('prompt').value = weak.join('');
+  updatePromptMeta();
+  start();
+};
+
+$('drillOverallWeak').onclick = () => {
+  const weak = getTopWeakChars(8).map(x => x.char);
+  if(!weak.length)return;
+  $('prompt').value = weak.join('');
+  updatePromptMeta();
+  start();
+};
+
+$('random').onclick = () => {
+  const list = bank[$('category').value] || bank.rank;
+  const options = list.filter(x => x !== $('prompt').value);
+  const pool = options.length ? options : list;
+  $('prompt').value = pool[Math.floor(Math.random() * pool.length)];
+  updatePromptMeta();
+};
+
+async function copyReport(){
+  try{
+    await navigator.clipboard.writeText($('report').value);
+    $('copy').textContent = '已複製';
+    $('copyTop').textContent = '已複製';
+  }catch{
+    $('report').focus();
+    $('report').select();
+    $('copy').textContent = '請按 Ctrl+C 複製';
+    $('copyTop').textContent = '請按 Ctrl+C 複製';
+  }
+}
+
+function updateNextPromptHint(){
+  const han = extractHanChars($('nextPromptInput').value);
+  $('startNextBtn').disabled = han.length === 0;
+  const hint = $('nextPromptHint');
+  if(!han.length){
+    hint.hidden = true;
+    hint.textContent = '';
+    return;
+  }
+  const distinct = new Set(han).size;
+  hint.textContent = `${han.length} 個中文字` + (han.length >= 10 && distinct >= 8 ? ' · ✓ 可計入段位' : '');
+  hint.hidden = false;
+}
+
+function startFromNextPrompt(){
+  const raw = $('nextPromptInput').value;
+  if(!extractHanChars(raw).length){
+    $('nextPromptInput').focus();
+    return;
+  }
+  $('prompt').value = raw;
+  $('nextPromptInput').value = '';
+  updateNextPromptHint();
+  updatePromptMeta();
+  start();
+}
+
+$('copy').onclick = copyReport;
+$('copyTop').onclick = copyReport;
+$('nextPromptInput').addEventListener('input', updateNextPromptHint);
+$('nextPromptInput').addEventListener('keydown', e => {
+  if(e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.repeat){
+    e.preventDefault();
+    startFromNextPrompt();
+  }
+});
+$('startNextBtn').onclick = startFromNextPrompt;
+
+$('exportJson').onclick = () => {
+  const data = readProgress();
+  const payload = JSON.stringify({version:3, exportedAt:new Date().toISOString(), data}, null, 2);
+  const blob = new Blob([payload], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const day = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `cangjie-practice-backup-${day}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setBackupStatus(`已匯出 ${data.history.length} 輪紀錄。`, true);
+};
+
+$('importJsonBtn').onclick = () => $('importJsonFile').click();
+
+$('importJsonFile').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if(!file)return;
+  try{
+    const text = await file.text();
+    const raw = JSON.parse(text);
+    const candidate = raw && typeof raw === 'object' && raw.data ? raw.data : raw;
+    const incoming = parseProgressPayload(candidate);
+    if(!incoming){
+      setBackupStatus('備份檔格式不正確，未能匯入。', false);
+      return;
+    }
+    const existing = readProgress();
+    const byId = new Map(existing.history.map(r => [r.id, r]));
+    let added = 0;
+    let addedXp = 0;
+    for(const item of incoming.history){
+      if(!byId.has(item.id)){
+        byId.set(item.id, item);
+        added++;
+        addedXp += item.earned;
+      }
+    }
+    const mergedHistory = [...byId.values()].sort((a, b) => a.date - b.date).slice(-2000);
+    const mergedStats = sanitizeCharStats(existing.charStats);
+    for(const [ch, inc] of Object.entries(incoming.charStats)){
+      if(!mergedStats[ch]){
+        mergedStats[ch] = {...inc};
+      }else if(added > 0){
+        mergedStats[ch] = {
+          attempts: Math.max(mergedStats[ch].attempts, inc.attempts),
+          completed: Math.max(mergedStats[ch].completed, inc.completed),
+          skipped: Math.max(mergedStats[ch].skipped, inc.skipped),
+          seconds: Math.max(mergedStats[ch].seconds, inc.seconds),
+          corrections: Math.max(mergedStats[ch].corrections, inc.corrections)
+        };
+      }
+    }
+    const mergedNotes = {...incoming.charNotes, ...existing.charNotes};
+    progressData = {
+      xp: Math.max(existing.xp + addedXp, incoming.xp),
+      rounds: Math.max(existing.rounds + added, incoming.rounds),
+      history: mergedHistory,
+      charStats: mergedStats,
+      charNotes: mergedNotes,
+      prefs: existing.prefs
+    };
+    saveProgress();
+    renderProgress();
+    setBackupStatus(added > 0 ? `成功匯入 ${added} 輪新紀錄。` : '檔案已驗證，已合併筆記並保留現有紀錄。', true);
+  }catch{
+    setBackupStatus('讀取備份檔失敗，請確認為有效的 JSON 檔案。', false);
+  }
+});
+
+// Initialize radical cheat cards, QWERTY keyboards & state
+$('setupKeyboard').replaceChildren(buildQwertyKeyboard({interactive:true}));
+$('practiceKeyboard').replaceChildren(buildQwertyKeyboard({interactive:false}));
+$('setupRadicals').replaceChildren(buildRadicalGrid());
+$('practiceRadicals').replaceChildren(buildRadicalGrid());
+$('resultRadicals').replaceChildren(buildRadicalGrid());
+
+progressData = readProgress();
+updatePromptMeta();
+renderProgress();
+</script>
+</body>
+</html>

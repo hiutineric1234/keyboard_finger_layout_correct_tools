@@ -17,6 +17,16 @@ npm start
 
 Open **http://localhost:8765** in Chrome or Edge. If that port is busy, use the next available port (8766–8770).
 
+### 倉頡逐字練習 V2
+
+Click **倉頡逐字練習 V2** in the header, or open **http://localhost:8765/training-v2/index.html** (use the server's actual port).
+
+The complete existing trainer is now included in `training-v2/`: per-character timing, Windows IME final-character validation, skip, CJ3/CJ5 offline lookup, personal notes, history, rankings, completion effects, and JSON backup/import. The header links back to FingerSense. This is a separate practice page; camera finger scoring remains on the FingerSense page and is not applied to Cangjie results.
+
+To move existing records, export a JSON backup from the old V2 page, then import it under **資料備份與匯入** on the new page. Records are browser-local; file URLs, HTTP origins, browsers, and different ports may have separate storage. Keep the old page until the imported records are confirmed. Backup files contain personal practice records and should not be committed to this repository.
+
+The original V2 files are retained at their old location. Future changes to the migrated trainer belong in this repository's `training-v2/` directory. Its IME regression checks run as part of `npm test`.
+
 ### Recognition and the one-second cache
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.

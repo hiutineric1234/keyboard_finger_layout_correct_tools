@@ -65,6 +65,27 @@ function samples() {
   } }] }));
 }
 
+test('native IME keys cannot advance, erase, or score a Latin drill', () => {
+  for (const marker of [{ isComposing: true }, { keyCode: 229 }, { key: 'Process' }]) {
+    const app = controller('habits', 'ff');
+    app.press('KeyF');
+    let prevented = false;
+    for (const code of ['KeyF', 'Space', 'Backspace']) {
+      app.handleKeyDown({
+        code, key: code === 'Backspace' ? 'Backspace' : keyboard.KEYS[code]?.char,
+        ...marker, target: { tagName: 'DIV' },
+        preventDefault() { prevented = true; },
+      });
+    }
+    assert.equal(app.state.cursor, 1);
+    assert.equal(app.state.totalTyped, 1);
+    assert.equal(app.state.pendingEvals.length, 1);
+    assert.equal(prevented, false);
+    app.press('KeyF');
+    assert.equal(app.state.cursor, 2);
+  }
+});
+
 test('key input is immediate but finger scoring waits 300ms and reads cached frames', () => {
   const app = controller();
   app.press('KeyF');

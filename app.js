@@ -1577,6 +1577,10 @@ function pressTime(ev) {
 
 // Keystroke handler
 function handleKeyDown(ev) {
+  // This page scores Latin key drills. IME composition/selection belongs to
+  // the native input method, including Windows events reported as Process/229.
+  // Return before shortcuts, deletion, calibration, or timing can consume it.
+  if (ev.isComposing || ev.keyCode === 229 || ev.key === 'Process') return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     state.activeShifts.add(ev.code);
     return;
