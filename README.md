@@ -79,12 +79,20 @@ Switch to the **`Chinese / IME`** tab to type with your native OS Chinese IME (C
 3. **In-Page JavaScript Bridge (`window.FingerSenseBridge`):**
    - `getStats()`, `resetStats()`, `getMode()`, `subscribe(fn)`, `exportJSON()`.
 
+### 4. Rolling 3-Minute Video Cache (for Astra 6.3 / Video Analysis)
+In the Camera & Calibration panel, click **`Start 3m Cache`** (adjustable `1 / 2 / 3 / 5 min`) to keep a rolling **ping-pong double-buffered** `.webm` cache in browser memory (~27 MB max at 3 min / `1.2 Mbps`).
+- **`With overlay` checked:** Records the key grid, fingertip dots, and a live `REC MM:SS.cc` timestamp badge so Astra 6.3 can cross-check frames directly against the exported JSON keylog.
+- **`With overlay` unchecked:** Records clean rotated/zoomed camera video without overlays.
+- Click **`Save Clip`** to preview inline, download the playable **`.webm`**, and download the synced **Astra Keylog (`.json`)** containing `format: "fingersense-clip-v1"`, camera/calibration metadata, and every keypress with `relMs` / `relTime` relative to clip start.
+- **English letters/words only:** The number row (`1–0`) is excluded from `KEYS`, the heatmap, camera grid, and cleaned external articles so numbers and IME candidate keys never interfere with finger grading.
+
 ---
 
 ## Architecture & File Map
 
 | File | Responsibility |
 | --- | --- |
+| [video-cache.js](video-cache.js) | Ping-pong double-buffered `MediaRecorder` rolling cache (`.webm` + frame-aligned keypress timestamps for Astra 6.3). |
 | [index.html](index.html) | App layout, camera/calibration panel, typing trainer, article picker, Chinese/IME panel, accuracy heatmap keyboard, modals. |
 | [styles.css](styles.css) | Dark-mode UI styling, responsive 2-column workspace, heatmap tiers (green/yellow/red), embed mode, and calibration overlays. |
 | [app.js](app.js) | Main controller: camera loop, canvas overlays, calibration wizards, typing modes, stats sync, article recommendations, IME capture, and bridge wiring. |

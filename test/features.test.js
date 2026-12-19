@@ -17,6 +17,8 @@ import {
   indexArticles,
   recommendArticles,
 } from '../article-matcher.js';
+import { KEYS, KEY_ROWS } from '../keyboard-map.js';
+import { VideoCacheRecorder, formatRelTime } from '../video-cache.js';
 
 test('classifyAccuracy maps green (>=85%), yellow (60-84%), red (<60%), and nodata', () => {
   assert.equal(classifyAccuracy(0, 0).tier, 'nodata');
@@ -98,9 +100,97 @@ test('built-in open-source article library is valid and recommends high-C articl
   assert.ok(pFocus[0].stats.density.p >= 0.06, `Expected top P density >= 0.06, got ${pFocus[0].stats.density.p} (${pFocus[0].title})`);
 });
 
-test('cleanExternalText normalizes smart punctuation and unsupported symbols', () => {
+test('cleanExternalText normalizes smart punctuation, strips digits and unsupported symbols', () => {
   const messy = '“Hello,” — she said…  café! (test) 123\u00A0world';
   const cleaned = cleanExternalText(messy, 200);
-  assert.equal(cleaned, 'Hello, she said... cafe test 123 world');
+  assert.equal(cleaned, 'Hello, she said... cafe test world');
   assert.equal(analyzeArticleText('ccc aaa').density.c, 0.5);
+});
+
+test('number row is excluded from KEYS, KEY_ROWS, and built-in articles', () => {
+  const digitCodes = Object.keys(KEYS).filter((c) => c.startsWith('Digit'));
+  assert.deepEqual(digitCodes, []);
+  const flatRows = KEY_ROWS.flat();
+  assert.ok(flatRows.every((c) => !c.startsWith('Digit')));
+  const raw = JSON.parse(readFileSync(new URL('../data/articles.json', import.meta.url), 'utf8'));
+  for (const a of raw) {
+    assert.ok(!/\d/.test(a.text), `Article ${a.id} should not contain digits`);
+  }
+});
+
+test('VideoCacheRecorder ping-pong buffer stays bounded and exports valid clip + synced events', async () => {
+  let fakeNow = 100_000;
+  const created = [];
+
+  class FakeMediaRecorder {
+    constructor(stream, opts) {
+      this.stream = stream;
+      this.mimeType = opts?.mimeType || 'video/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onstop = null;
+      created.push(this);
+    }
+    static isTypeSupported(mime) {
+      return mime === 'video/webm;codecs=vp8';
+    }
+    start() {
+      this.state = 'recording';
+      this.ondataavailable?.({ data: new Blob(['hdr'], { type: this.mimeType }) });
+    }
+    requestData() {
+      if (this.state === 'recording') {
+        this.ondataavailable?.({ data: new Blob(['tail'], { type: this.mimeType }) });
+      }
+    }
+    stop() {
+      this.state = 'inactive';
+      this.onstop?.();
+    }
+  }
+
+  const cache = new VideoCacheRecorder({
+    maxDurationMs: 180_000,
+    RecorderClass: FakeMediaRecorder,
+    nowFn: () => fakeNow,
+  });
+  cache.start({ id: 'mock-stream' });
+  try {
+    assert.equal(cache.slots.length, 1);
+
+    fakeNow += 12_450;
+    cache.recordEvent({ code: 'KeyC', status: 'wrong' });
+    assert.equal(cache.slots[0].events[0].relMs, 12_450);
+    assert.equal(cache.slots[0].events[0].relTime, '00:12.45');
+    assert.equal(formatRelTime(12_450), '00:12.45');
+
+    // At 90s (halfway), staggered backup Slot B should start
+    fakeNow = 190_000;
+    cache.tick();
+    assert.equal(cache.slots.length, 2);
+
+    // At 180s, Slot A expires and is retired; Slot B (now 90s old) becomes primary
+    // and fresh backup Slot C immediately opens for continuous zero-gap coverage.
+    fakeNow = 280_000;
+    cache.tick();
+    assert.equal(cache.slots.length, 2);
+    assert.equal(cache.slots[0].startedAt, 190_000);
+    assert.equal(cache.slots[1].startedAt, 280_000);
+
+    // Export returns a valid Blob + events while keeping recording active
+    fakeNow = 295_000;
+    cache.recordEvent({ code: 'KeyP', status: 'correct' });
+    const clip = await cache.exportClip();
+    assert.ok(clip && clip.blob && clip.blob.size > 0);
+    assert.equal(clip.durationMs, 105_000);
+    assert.equal(clip.events.length, 1);
+    assert.equal(clip.events[0].code, 'KeyP');
+    assert.equal(clip.events[0].relMs, 105_000);
+    assert.equal(cache.active, true);
+    assert.equal(cache.slots.length, 1);
+  } finally {
+    cache.stop();
+  }
+  assert.equal(cache.active, false);
+  assert.equal(cache.slots.length, 0);
 });

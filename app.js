@@ -35,6 +35,7 @@ import {
   recommendArticles,
 } from './article-matcher.js';
 import { initBridge } from './fingersense-bridge.js';
+import { VideoCacheRecorder, formatRelTime } from './video-cache.js';
 
 const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
 const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
@@ -71,6 +72,18 @@ const els = {
   zoomSlider: document.getElementById('zoomSlider'),
   zoomValue: document.getElementById('zoomValue'),
   resetViewBtn: document.getElementById('resetViewBtn'),
+  toggleVideoCacheBtn: document.getElementById('toggleVideoCacheBtn'),
+  videoCacheMinutes: document.getElementById('videoCacheMinutes'),
+  videoCacheOverlay: document.getElementById('videoCacheOverlay'),
+  saveVideoClipBtn: document.getElementById('saveVideoClipBtn'),
+  videoCacheStatus: document.getElementById('videoCacheStatus'),
+  videoClipModal: document.getElementById('videoClipModal'),
+  clipPreviewVideo: document.getElementById('clipPreviewVideo'),
+  clipMeta: document.getElementById('clipMeta'),
+  downloadClipVideoBtn: document.getElementById('downloadClipVideoBtn'),
+  downloadClipEventsBtn: document.getElementById('downloadClipEventsBtn'),
+  closeClipModalBtn: document.getElementById('closeClipModalBtn'),
+  closeClipModalBtn2: document.getElementById('closeClipModalBtn2'),
   autoFitHandsBtn: document.getElementById('autoFitHandsBtn'),
   twoClickCalibBtn: document.getElementById('twoClickCalibBtn'),
   tapCalibBtn: document.getElementById('tapCalibBtn'),
@@ -166,6 +179,12 @@ const els = {
 const ctx = els.canvas.getContext('2d');
 const tracker = new HandTracker();
 const timing = new TimingAnalyzer();
+const videoCache = new VideoCacheRecorder({ maxDurationMs: 180_000 });
+let videoCacheStream = null;
+let videoCacheUiTimer = null;
+let lastClip = null;
+let lastClipUrl = null;
+let lastClipIncludeOverlay = true;
 
 // State
 const state = {
@@ -392,6 +411,7 @@ async function populateCameraList(preferredId) {
 async function handleToggleCamera() {
   els.toggleCameraBtn.blur();
   if (tracker.isRunning) {
+    stopVideoCacheRecording();
     tracker.stopCamera();
     state.lastFrameImage = null;
     els.toggleCameraBtn.textContent = 'Start Camera';
@@ -902,6 +922,22 @@ function commitEvaluation(job, camPred) {
   }
 
   const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
+  if (videoCache.active) {
+    videoCache.recordEvent({
+      code: job.code,
+      key: job.keyInfo.label,
+      expectedFingers: job.keyInfo.expectedFingers,
+      predictedFinger: camPred.predictedFinger || null,
+      status: fused.status,
+      camStatus: camPred.status,
+      confidence: camPred.confidence ?? null,
+      distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
+      reason: camPred.reason || null,
+      timingStatus: job.timingPred?.status || null,
+      iki: job.timingPred?.iki ?? null,
+      mode: job.mode,
+    });
+  }
   if (
     state.calibrated && job.trackingRevision === tracker.revision &&
     job.code !== 'Space' && job.keyInfo.ky !== 1 &&
@@ -1005,6 +1041,24 @@ function drawScene(frame) {
 
   drawHitRings(w, h);
   drawCalibrationPins(w, h);
+
+  // Draw crisp REC timer badge when recording with overlay so Astra 6.3 can sync frames to JSON relTime
+  if (videoCache.active && els.videoCacheOverlay?.checked) {
+    const label = `● REC ${formatRelTime(videoCache.getPrimaryElapsedMs())}`;
+    ctx.save();
+    ctx.font = 'bold 13px Consolas, monospace';
+    const textW = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(11, 15, 23, 0.78)';
+    ctx.fillRect(10, 10, textW + 18, 24);
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(10, 10, textW + 18, 24);
+    ctx.fillStyle = '#fecaca';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 19, 22.5);
+    ctx.restore();
+  }
 }
 
 function getHoveredKeyCodes(frame) {
@@ -2006,6 +2060,10 @@ function handleKeyDown(ev) {
 
   // Close modal or cancel calibration with Escape
   if (ev.key === 'Escape') {
+    if (els.videoClipModal && !els.videoClipModal.hidden) {
+      closeVideoClipModal();
+      return;
+    }
     if (els.pasteArticleModal && !els.pasteArticleModal.hidden) {
       els.pasteArticleModal.hidden = true;
       return;
@@ -2024,6 +2082,7 @@ function handleKeyDown(ev) {
   if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
   if (!els.ipadModal.hidden) return;
   if (els.pasteArticleModal && !els.pasteArticleModal.hidden) return;
+  if (els.videoClipModal && !els.videoClipModal.hidden) return;
 
   const isImeCapture = state.mode === 'ime' && ev.target === els.imeInput;
   const tag = ev.target?.tagName;
@@ -2290,6 +2349,86 @@ function handleKeyUp(ev) {
   }
 }
 
+function updateVideoCacheUI() {
+  const status = videoCache.getStatus();
+  const mins = Number(els.videoCacheMinutes?.value) || 3;
+  if (els.toggleVideoCacheBtn) {
+    els.toggleVideoCacheBtn.textContent = status.active ? 'Stop Cache' : `Start ${mins}m Cache`;
+    els.toggleVideoCacheBtn.classList?.toggle?.('btn-active', status.active);
+  }
+  if (els.saveVideoClipBtn) {
+    els.saveVideoClipBtn.disabled = !status.active;
+  }
+  if (els.videoCacheStatus) {
+    els.videoCacheStatus.dataset.recording = String(status.active);
+    if (status.active) {
+      const mb = (status.approxBytes / (1024 * 1024)).toFixed(1);
+      els.videoCacheStatus.textContent = `● ${formatRelTime(status.durationMs).slice(0, 5)} / ${formatRelTime(status.maxDurationMs).slice(0, 5)} · ${mb} MB`;
+    } else {
+      els.videoCacheStatus.textContent = 'Cache off';
+    }
+  }
+}
+
+function stopVideoCacheRecording() {
+  videoCache.stop();
+  if (videoCacheUiTimer !== null && typeof clearInterval === 'function') {
+    clearInterval(videoCacheUiTimer);
+    videoCacheUiTimer = null;
+  }
+  if (videoCacheStream) {
+    for (const track of videoCacheStream.getTracks()) {
+      track.stop();
+    }
+    videoCacheStream = null;
+  }
+  updateVideoCacheUI();
+}
+
+function closeVideoClipModal() {
+  if (els.clipPreviewVideo) {
+    els.clipPreviewVideo.pause?.();
+  }
+  if (els.videoClipModal) {
+    els.videoClipModal.hidden = true;
+  }
+}
+
+function buildAstraKeylogJson() {
+  if (!lastClip) return null;
+  return {
+    format: 'fingersense-clip-v1',
+    note: 'Synced keypress events for Astra 6.3 / video-analysis models. Each event relMs / relTime aligns to the start of the exported .webm clip.',
+    exportedAt: new Date().toISOString(),
+    durationMs: lastClip.durationMs,
+    durationText: formatRelTime(lastClip.durationMs),
+    mimeType: lastClip.mimeType,
+    includeOverlay: lastClipIncludeOverlay,
+    camera: {
+      width: els.canvas.width,
+      height: els.canvas.height,
+      rotation: state.settings.rotation,
+      mirrorX: state.settings.mirrorX,
+      swapHands: state.settings.swapHands,
+      zoom: state.settings.zoom,
+      cameraDelayMs: state.settings.cameraDelayMs,
+      fps: tracker.fps,
+    },
+    calibrationCorners: state.corners,
+    eventsCount: lastClip.events.length,
+    events: lastClip.events,
+  };
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Modal helpers
 function openModal() {
   els.ipadModal.hidden = false;
@@ -2434,6 +2573,93 @@ function init() {
     syncViewControls();
     saveSettings();
     els.resetViewBtn.blur();
+  });
+
+  // Rolling 3-minute video cache controls
+  if (els.videoCacheMinutes) {
+    els.videoCacheMinutes.addEventListener('change', () => {
+      const mins = Number(els.videoCacheMinutes.value) || 3;
+      videoCache.setMaxDurationMs(mins * 60_000);
+      updateVideoCacheUI();
+      els.videoCacheMinutes.blur();
+    });
+  }
+  if (els.toggleVideoCacheBtn) {
+    els.toggleVideoCacheBtn.addEventListener('click', () => {
+      els.toggleVideoCacheBtn.blur();
+      if (videoCache.active) {
+        stopVideoCacheRecording();
+        return;
+      }
+      if (!tracker.isRunning) {
+        setStatus('Start camera before caching video', 'error');
+        return;
+      }
+      try {
+        const mins = Number(els.videoCacheMinutes?.value) || 3;
+        videoCache.setMaxDurationMs(mins * 60_000);
+        lastClipIncludeOverlay = Boolean(els.videoCacheOverlay?.checked);
+        const sourceCanvas = lastClipIncludeOverlay ? els.canvas : tracker.workCanvas;
+        if (!sourceCanvas?.captureStream) {
+          throw new Error('canvas.captureStream not supported in this browser');
+        }
+        videoCacheStream = sourceCanvas.captureStream(24);
+        videoCache.start(videoCacheStream);
+        videoCacheUiTimer = setInterval(updateVideoCacheUI, 500);
+        updateVideoCacheUI();
+      } catch (err) {
+        console.error('Failed to start video cache:', err);
+        setStatus(`Cache error: ${err?.message || 'unsupported'}`, 'error');
+        stopVideoCacheRecording();
+      }
+    });
+  }
+  if (els.saveVideoClipBtn) {
+    els.saveVideoClipBtn.addEventListener('click', async () => {
+      els.saveVideoClipBtn.blur();
+      els.saveVideoClipBtn.disabled = true;
+      els.saveVideoClipBtn.textContent = 'Saving…';
+      try {
+        const clip = await videoCache.exportClip();
+        if (!clip || !clip.blob) return;
+        lastClip = clip;
+        if (lastClipUrl) URL.revokeObjectURL(lastClipUrl);
+        lastClipUrl = URL.createObjectURL(clip.blob);
+        if (els.clipPreviewVideo) {
+          els.clipPreviewVideo.src = lastClipUrl;
+        }
+        if (els.clipMeta) {
+          const mb = (clip.approxBytes / (1024 * 1024)).toFixed(2);
+          els.clipMeta.textContent = `Duration: ${formatRelTime(clip.durationMs)} · Size: ${mb} MB · Synced keypresses: ${clip.events.length} · ${lastClipIncludeOverlay ? 'With overlay + REC timer' : 'Clean raw video'}`;
+        }
+        if (els.videoClipModal) {
+          els.videoClipModal.hidden = false;
+        }
+      } catch (err) {
+        console.error('Failed to export video clip:', err);
+        setStatus(`Save clip failed: ${err?.message || 'error'}`, 'error');
+      } finally {
+        els.saveVideoClipBtn.textContent = 'Save Clip';
+        updateVideoCacheUI();
+      }
+    });
+  }
+  els.closeClipModalBtn?.addEventListener('click', closeVideoClipModal);
+  els.closeClipModalBtn2?.addEventListener('click', closeVideoClipModal);
+  els.videoClipModal?.addEventListener('click', (ev) => {
+    if (ev.target === els.videoClipModal) closeVideoClipModal();
+  });
+  els.downloadClipVideoBtn?.addEventListener('click', () => {
+    if (!lastClip?.blob) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    triggerBlobDownload(lastClip.blob, `fingersense-clip-${stamp}.webm`);
+  });
+  els.downloadClipEventsBtn?.addEventListener('click', () => {
+    const doc = buildAstraKeylogJson();
+    if (!doc) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
+    triggerBlobDownload(blob, `fingersense-keylog-${stamp}.json`);
   });
 
   els.autoFitHandsBtn.addEventListener('click', () => {

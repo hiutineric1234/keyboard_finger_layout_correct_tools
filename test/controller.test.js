@@ -10,6 +10,7 @@ import { cameraGuidance } from '../camera-diagnostics.js';
 import * as statsStore from '../stats-store.js';
 import * as articleMatcher from '../article-matcher.js';
 import { initBridge } from '../fingersense-bridge.js';
+import { VideoCacheRecorder, formatRelTime } from '../video-cache.js';
 
 // Exercise the real controller with a minimal DOM and synthetic camera samples.
 // Skip browser startup; actual rendering and physical input are checked in-browser.
@@ -43,7 +44,7 @@ function controller(mode = 'sandbox', prompt = null) {
   const timers = [];
   const context = vm.createContext({
     ...keyboard, ...homography, ...timing, ...statsStore, ...articleMatcher,
-    initBridge, HandTracker: TestTracker,
+    initBridge, VideoCacheRecorder, formatRelTime, HandTracker: TestTracker,
     HAND_CONNECTIONS: [], cameraGuidance, document,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     performance: { now: () => now },
