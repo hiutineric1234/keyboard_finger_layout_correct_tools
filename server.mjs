@@ -16,15 +16,24 @@ const MIME = {
 };
 
 const LOG_FILE = path.join(__dirname, 'session-log.jsonl');
+const STATS_FILE = path.join(__dirname, 'user-stats.json');
 const MAX_LOG_BODY = 64 * 1024;
+const MAX_STATS_BODY = 256 * 1024;
+const EMPTY_STATS = { version: 1, updatedAt: null, byKey: {} };
 
-function readJsonBody(req) {
+function setApiCors(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+}
+
+function readJsonBody(req, maxBytes = MAX_LOG_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_LOG_BODY) {
+      if (size > maxBytes) {
         reject(new Error('Body too large'));
         req.destroy();
         return;
@@ -47,8 +56,62 @@ const server = http.createServer(async (req, res) => {
   try {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
 
+    if (reqUrl.pathname.startsWith('/api/')) {
+      setApiCors(res);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/api/stats') {
+      try {
+        const raw = await fs.readFile(STATS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify(parsed));
+      } catch {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify(EMPTY_STATS));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/stats') {
+      const payload = await readJsonBody(req, MAX_STATS_BODY);
+      if (!payload || typeof payload !== 'object' || typeof payload.byKey !== 'object') {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Invalid stats payload' }));
+        return;
+      }
+      const doc = {
+        version: 1,
+        updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : new Date().toISOString(),
+        byKey: payload.byKey,
+      };
+      await fs.writeFile(STATS_FILE, JSON.stringify(doc, null, 2), 'utf8');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'DELETE' && reqUrl.pathname === '/api/stats') {
+      await fs.writeFile(STATS_FILE, JSON.stringify(EMPTY_STATS, null, 2), 'utf8');
+      console.log('[cleared] user-stats.json');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
     if (req.method === 'POST' && reqUrl.pathname === '/api/log') {
-      const payload = await readJsonBody(req);
+      const payload = await readJsonBody(req, MAX_LOG_BODY);
       const entry = { serverTs: new Date().toISOString(), ...payload };
       await fs.appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
       console.log(entry.line || `[${entry.kind || 'log'}] ${JSON.stringify(entry)}`);
@@ -94,17 +157,22 @@ const server = http.createServer(async (req, res) => {
 });
 
 function listenWithFallback(port, attemptsLeft = 5) {
-  server.once('error', (err) => {
+  const onError = (err) => {
+    server.removeListener('listening', onListening);
     if (err?.code === 'EADDRINUSE' && attemptsLeft > 0) {
       listenWithFallback(port + 1, attemptsLeft - 1);
     } else {
       console.error('Server error:', err);
       process.exit(1);
     }
-  });
-  server.listen(port, '127.0.0.1', () => {
+  };
+  const onListening = () => {
+    server.removeListener('error', onError);
     console.log(`FingerSense server running at http://localhost:${port}`);
-  });
+  };
+  server.once('error', onError);
+  server.once('listening', onListening);
+  server.listen(port, '127.0.0.1');
 }
 
 listenWithFallback(8765);

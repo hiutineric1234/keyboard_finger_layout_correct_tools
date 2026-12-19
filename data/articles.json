@@ -1,0 +1,242 @@
+[
+  {
+    "id": "pg-frankenstein-arctic",
+    "title": "Arctic Discovery",
+    "author": "Mary Shelley (Frankenstein)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Literature",
+    "text": "I try in vain to be persuaded that the pole is the seat of frost and desolation; it ever presents itself to my imagination as the region of beauty and delight. There the sun is forever visible, its broad disk just skirting the horizon and diffusing a perpetual splendor."
+  },
+  {
+    "id": "pg-pride-prejudice",
+    "title": "First Impressions",
+    "author": "Jane Austen (Pride and Prejudice)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Literature",
+    "text": "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighborhood, this truth is so well fixed in the minds of the surrounding families."
+  },
+  {
+    "id": "pg-alice-rabbit",
+    "title": "Down the Rabbit Hole",
+    "author": "Lewis Carroll (Alice in Wonderland)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Literature",
+    "text": "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do. Once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it, and what is the use of a book without pictures or conversations."
+  },
+  {
+    "id": "pg-sherlock-science",
+    "title": "The Science of Deduction",
+    "author": "Arthur Conan Doyle (Sherlock Holmes)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Literature",
+    "text": "I have no data yet. It is a capital mistake to theorize before one has data. Insensibly one begins to twist facts to suit theories, instead of theories to suit facts. Careful observation, exact recording, and calm verification separate real conclusions from clever guesses."
+  },
+  {
+    "id": "pg-marcus-mind",
+    "title": "Morning Reflection",
+    "author": "Marcus Aurelius (Meditations)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Philosophy",
+    "text": "You have power over your mind, not outside events. Realize this, and you will find strength. Very little is needed to make a happy life; it is all within yourself, in your way of thinking. When you arise in the morning, think of what a precious privilege it is to be alive."
+  },
+  {
+    "id": "pg-walden-woods",
+    "title": "Why I Went to the Woods",
+    "author": "Henry David Thoreau (Walden)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Essay",
+    "text": "I went to the woods because I wished to live deliberately, to front only the essential facts of life, and see if I could not learn what it had to teach, and not, when I came to die, discover that I had not lived. Simplicity, calm focus, and quiet practice guide every lasting craft."
+  },
+  {
+    "id": "pg-art-of-war",
+    "title": "Knowing Practice",
+    "author": "Sun Tzu (The Art of War)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Strategy",
+    "text": "Appear weak when you are strong, and strong when you are weak. Let your plans be dark and impenetrable as night, and when you move, fall like a thunderbolt. In the midst of chaos, there is also opportunity for calm calculation and disciplined execution."
+  },
+  {
+    "id": "pg-moby-dick",
+    "title": "Call Me Ishmael",
+    "author": "Herman Melville (Moby-Dick)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Classic Literature",
+    "text": "Whenever I find myself growing grim about the mouth, whenever it is a damp drizzly November in my soul, then I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball, and with a quiet flourish I step aboard the waiting ship."
+  },
+  {
+    "id": "pg-time-machine",
+    "title": "Four Dimensions",
+    "author": "H. G. Wells (The Time Machine)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Science Fiction",
+    "text": "Clearly any real body must have extension in four directions. It must have length, breadth, thickness, and duration. Through a natural infirmity of the flesh we incline to overlook this fact. There are really four dimensions, three which we call the three planes of space, and a fourth, time."
+  },
+  {
+    "id": "pg-treasure-island",
+    "title": "The Old Sea Chest",
+    "author": "Robert Louis Stevenson (Treasure Island)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Adventure",
+    "text": "Squire Trelawney, Dr. Livesey, and the rest of these gentlemen having asked me to write down the whole particulars about Treasure Island, from the beginning to the end, keeping nothing back but the bearings of the island, I take up my pen in the year of grace and begin the chronicle."
+  },
+  {
+    "id": "pg-on-liberty",
+    "title": "Free Inquiry",
+    "author": "John Stuart Mill (On Liberty)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Philosophy",
+    "text": "The peculiar evil of silencing the expression of an opinion is that it is robbing the human race, posterity as well as the existing generation. If the opinion is right, they are deprived of the opportunity of exchanging error for truth; if wrong, they lose a clearer perception of truth."
+  },
+  {
+    "id": "pg-plato-cave",
+    "title": "Shadows and Light",
+    "author": "Plato (The Republic)",
+    "license": "Public Domain (Project Gutenberg)",
+    "category": "Philosophy",
+    "text": "Imagine human beings living in an underground den, which has a mouth open toward the light. They have been here from childhood, seeing only shadows projected on the wall before them. To them the truth would be literally nothing but the shadows of the images cast by the fire."
+  },
+  {
+    "id": "cc0-carbon-chemistry",
+    "title": "Carbon Chemistry and Circuits",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "C-Heavy Science",
+    "text": "Carbon compounds create crucial chains across classic organic chemistry. Catalytic reactions connect cyclic molecules, calcium crystals, and ceramic microchips. Careful calculation confirms accurate concentrations, precise electrical conductivity, and concise conclusions across concrete scientific circuits."
+  },
+  {
+    "id": "cc0-classic-cinema",
+    "title": "Classic Cinema Chronicles",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "C-Heavy Culture",
+    "text": "Classic cinema combines crisp cinematography, charismatic actors, and carefully crafted acoustic scores. Each critical scene communicates clear conflict, clever comic timing, and compelling character arcs. Critics celebrate iconic creators who capture authentic cultural chronicles on celluloid."
+  },
+  {
+    "id": "cc0-clockwork-compass",
+    "title": "Clockwork and Compass Craft",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "C-Heavy Craft",
+    "text": "Ancient clockmakers crafted accurate brass clocks, concentric cams, and compact pocket compasses. Every circle, notch, and mechanical clutch clicked cleanly into place. Patience, precision, and constant practice turned complicated mechanical concepts into dependable civic instruments."
+  },
+  {
+    "id": "cc0-paper-press",
+    "title": "Printing Press and Paper",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "P-Heavy History",
+    "text": "Popular printing presses propelled rapid publishing across prosperous port cities. Printers prepared crisp copper plates, packed damp cotton paper, and applied proper pressure to produce pamphlets, poetry, maps, and practical manuals. People purchased affordable copies to share ideas promptly."
+  },
+  {
+    "id": "cc0-alpine-peak",
+    "title": "Alpine Peak Expedition",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "P-Heavy Adventure",
+    "text": "Campers packed compact sleeping pads, waterproof parkas, spare ropes, and hot pepper soup before climbing the steep alpine pass. Crisp purple twilight painted the upper peaks as penguins never patrol high pines, yet brave pilgrims paused happily to photograph the panoramic plain."
+  },
+  {
+    "id": "cc0-jazz-rhythm",
+    "title": "Jazz Rhythm and Syncopation",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "J/Z/Y-Heavy Music",
+    "text": "Jazz players enjoy dizzying syncopation, breezy melodies, and joyful improvisation across cozy clubs. A jumping bassline anchors playful piano keys, fuzzy trumpet riffs, and snappy cymbal rhythms. Loyal audiences clap eagerly as every young soloist jazzes up the lively finale."
+  },
+  {
+    "id": "cc0-quartz-optics",
+    "title": "Quartz Lasers and Optics",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "Q/Z/X-Heavy Tech",
+    "text": "Quartz crystals stabilize exact frequencies inside complex electronic oscillators and optical boxes. Technicians examine laser beams passing through hexagonal prisms, measuring zero drift across extreme temperature zones. Quiet calibration techniques guarantee exquisite experimental quality."
+  },
+  {
+    "id": "cc0-quiet-library",
+    "title": "The Quiet Library Queue",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "Q/U-Heavy Everyday",
+    "text": "A quick quiet queue formed outside the quaint square library before the morning bell. Students requested quality journals, quoted unique antique manuscripts, and quizzed each other on quirky questions. Adequate lighting and frequent breaks kept everyone sharp and inquisitive."
+  },
+  {
+    "id": "cc0-river-voyage",
+    "title": "Evening River Voyage",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "V/W-Heavy Nature",
+    "text": "Silver waves moved swiftly beneath velvet clouds as our narrow wooden vessel navigated the curving valley river. Vibrant willows leaned over the winding banks while brave hawks hovered overhead. Every traveler valued the vivid view and calm evening breeze flowing westward."
+  },
+  {
+    "id": "cc0-bakery-bread",
+    "title": "Morning Bakery Craft",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "B/K-Heavy Craft",
+    "text": "Bakers wake before break of dawn to knead warm sourdough loaves, flaky butter croissants, and crisp rye biscuits. Brisk wooden paddles slide big round boules into blazing brick ovens, filling nearby blocks with rich toasted aroma. Bright brass kettles bubble behind the busy counter."
+  },
+  {
+    "id": "cc0-bicycle-mechanics",
+    "title": "Bicycle Hub and Spokes",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "B/K/X-Heavy Craft",
+    "text": "Balancing a bike wheel requires checking spoke tension around the flexible metal rim. A skilled mechanic unlocks the axle box, lubricates dark steel bearings, fixes bent brake cables, and backs off excess torque. Smooth hubs boost climb speed across rugged rocky backroads."
+  },
+  {
+    "id": "cc0-galaxy-nebula",
+    "title": "Galaxy and Nebula Maps",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "G/Y/X-Heavy Space",
+    "text": "Astronomers catalog glowing galaxies, hazy cyan nebulas, and exotic binary systems across the vast night sky. Heavy cryogenic telescopes gather faint yellow photons arriving from billions of light years away. Analyzing exact spectra reveals young hydrogen clouds forging bright new stars."
+  },
+  {
+    "id": "cc0-keyboard-ergonomics",
+    "title": "Touch Typing Ergonomics",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "Typing & Tech",
+    "text": "Good typing posture keeps both wrists neutral, shoulders relaxed, and elbows bent near a comfortable ninety degree angle. Light taps conserve energy while reducing fatigue across long coding sessions. Returning every finger softly to home row builds accurate muscle memory far faster than rushing."
+  },
+  {
+    "id": "cc0-distributed-systems",
+    "title": "Reliable Distributed Queues",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "M/N/Q-Heavy Tech",
+    "text": "Modern networked machines coordinate millions of messages using resilient queues, monotonic timestamps, and minimal retries. Clean monitoring metrics immediately expose missing packets, unexpected latency spikes, and memory leaks. Simple idempotent commands keep complex systems predictable."
+  },
+  {
+    "id": "cc0-garden-botany",
+    "title": "Greenhouse Botany Notes",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "G/M/N-Heavy Nature",
+    "text": "Morning mist clings to blooming geraniums, climbing morning glories, and young lemon saplings inside the sunny glass greenhouse. Gardeners trim tangled stems, measure soil moisture, and mingle rich organic compost into neat wooden beds. Growing healthy greens demands gentle patience."
+  },
+  {
+    "id": "cc0-coastal-lighthouse",
+    "title": "Coastal Lighthouse Beam",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "W/H/L-Heavy Story",
+    "text": "High above the white howling surf, the lonely lighthouse wheel turned slowly through the chilly fog. Its bright halogen lantern swept smoothly across wet granite cliffs, warning shallow fishing hulls away from hidden shoals. Inside the warm watch room, logs recorded every shifting gale."
+  },
+  {
+    "id": "cc0-zephyr-horizon",
+    "title": "Zephyr Across the Plaza",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "Z/X/P-Heavy Story",
+    "text": "A warm zephyr drifted past the bronze plaza fountain where relaxed citizens exchanged puzzles and played blitz chess. Six extra players squeezed beside the shaded gazebo, analyzing exact knight forks and dazzling rook sacrifices until sunset glazed the rooftops in amber haze."
+  },
+  {
+    "id": "cc0-cangjie-bridge",
+    "title": "Bilingual Input Rhythm",
+    "author": "FingerSense CC0 Corpus",
+    "license": "CC0 1.0 Public Domain",
+    "category": "C/M/N-Heavy Tech",
+    "text": "Switching smoothly between English prose and Chinese shape based input methods trains disciplined spatial recall across the entire keyboard. Each physical key maps to consistent finger zones whether composing code comments, technical documents, or everyday multilingual messages."
+  }
+]
