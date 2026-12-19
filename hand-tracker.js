@@ -48,9 +48,13 @@ export class HandTracker {
     this.swapHands = false;
 
     this.buffer = [];
-    this.maxBufferFrames = 3;
+    this.maxBufferFrames = 20;
     this.lastHands = [];
-    this.lastFrameSize = { width: 1280, height: 720 };
+    this.lastValidHands = [];
+    this.lastValidHandsTs = 0;
+    this.fpsTimestamps = [];
+    this.fps = 0;
+    this.lastFrameSize = { width: 768, height: 432 };
   }
 
   get isRunning() {
@@ -164,6 +168,10 @@ export class HandTracker {
     const devices = await this.listVideoDevices();
     this.buffer = [];
     this.lastHands = [];
+    this.lastValidHands = [];
+    this.lastValidHandsTs = 0;
+    this.fpsTimestamps = [];
+    this.fps = 0;
     return devices;
   }
 
@@ -177,6 +185,10 @@ export class HandTracker {
     this.video.srcObject = null;
     this.buffer = [];
     this.lastHands = [];
+    this.lastValidHands = [];
+    this.lastValidHandsTs = 0;
+    this.fpsTimestamps = [];
+    this.fps = 0;
   }
 
   setOrientation({ mirrorX, rotation, swapHands, zoom, panX, panY }) {
@@ -199,8 +211,11 @@ export class HandTracker {
 
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
-    const outW = Math.max(vw, vh);
-    const outH = Math.min(vw, vh);
+    const baseW = Math.max(vw, vh);
+    const baseH = Math.min(vw, vh);
+    const capScale = Math.min(1, 768 / baseW, 432 / baseH);
+    const outW = Math.round(baseW * capScale);
+    const outH = Math.round(baseH * capScale);
     if (this.workCanvas.width !== outW || this.workCanvas.height !== outH) {
       this.workCanvas.width = outW;
       this.workCanvas.height = outH;
@@ -213,15 +228,26 @@ export class HandTracker {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, outW, outH);
 
+    // Match the exact framing of the full-resolution landscape canvas at zoom=1.0
+    const fitScale = outW / baseW;
     ctx.translate(outW / 2 + this.panX * outW, outH / 2 + this.panY * outH);
-    ctx.scale(this.mirrorX ? -this.zoom : this.zoom, this.zoom);
+    ctx.scale(
+      (this.mirrorX ? -this.zoom : this.zoom) * fitScale,
+      this.zoom * fitScale
+    );
     ctx.rotate((this.rotation * Math.PI) / 180);
     ctx.drawImage(this.video, -vw / 2, -vh / 2, vw, vh);
     ctx.restore();
 
+    const now = performance.now();
+    this.fpsTimestamps.push(now);
+    while (this.fpsTimestamps.length > 0 && now - this.fpsTimestamps[0] > 1000) {
+      this.fpsTimestamps.shift();
+    }
+    this.fps = this.fpsTimestamps.length;
+
     let hands = [];
     if (this.handLandmarker) {
-      const now = performance.now();
       const monotonicTs = Math.max(now, this.lastTimestamp + 1);
       this.lastTimestamp = monotonicTs;
 
@@ -233,8 +259,15 @@ export class HandTracker {
       }
     }
 
+    if (hands.length > 0) {
+      this.lastValidHands = hands;
+      this.lastValidHandsTs = now;
+    } else if (this.lastValidHands.length > 0 && now - this.lastValidHandsTs <= 250) {
+      hands = this.lastValidHands;
+    }
+
     this.lastHands = hands;
-    this.buffer.push({ ts: this.lastTimestamp, hands });
+    this.buffer.push({ ts: now, hands });
     if (this.buffer.length > this.maxBufferFrames) {
       this.buffer.shift();
     }
@@ -244,21 +277,42 @@ export class HandTracker {
       width: outW,
       height: outH,
       hands,
+      fps: this.fps,
     };
   }
 
   _extractHands(result, invHomography) {
     if (!result || !Array.isArray(result.landmarks)) return [];
 
+    // Pre-assign handedness. When 2 hands are detected on an overhead keyboard view,
+    // sort by wrist X so MediaPipe can never duplicate both as Left or both as Right.
+    const count = result.landmarks.length;
+    const assignedHands = new Array(count);
+
+    if (count === 2 && result.landmarks[0]?.length >= 21 && result.landmarks[1]?.length >= 21) {
+      const wx0 = result.landmarks[0][0]?.x ?? 0.5;
+      const wx1 = result.landmarks[1][0]?.x ?? 0.5;
+      const leftIdx = wx0 <= wx1 ? 0 : 1;
+      const rightIdx = 1 - leftIdx;
+      assignedHands[leftIdx] = this.swapHands ? 'Right' : 'Left';
+      assignedHands[rightIdx] = this.swapHands ? 'Left' : 'Right';
+    } else {
+      for (let i = 0; i < count; i++) {
+        const rawHandInfo =
+          result.handednesses?.[i]?.[0] || result.handedness?.[i]?.[0] || null;
+        const rawName = rawHandInfo?.categoryName === 'Left' ? 'Left' : 'Right';
+        assignedHands[i] = this.swapHands ? (rawName === 'Left' ? 'Right' : 'Left') : rawName;
+      }
+    }
+
     const extracted = [];
-    for (let i = 0; i < result.landmarks.length; i++) {
+    for (let i = 0; i < count; i++) {
       const landmarks = result.landmarks[i];
       if (!landmarks || landmarks.length < 21) continue;
 
       const rawHandInfo =
         result.handednesses?.[i]?.[0] || result.handedness?.[i]?.[0] || null;
-      const rawName = rawHandInfo?.categoryName === 'Left' ? 'Left' : 'Right';
-      const hand = this.swapHands ? (rawName === 'Left' ? 'Right' : 'Left') : rawName;
+      const hand = assignedHands[i];
 
       const tips = {};
       const tipDefs = HAND_TIP_MAP[hand];
@@ -296,6 +350,31 @@ export class HandTracker {
 
   predictFingerForKey(code) {
     return evaluateFingerMatch(code, this.buffer);
+  }
+
+  /**
+   * Evaluate which finger pressed `code` using all buffered frames within
+   * [startTs, endTs]. Falls back to the latest non-empty frame within 300ms
+   * if the window contains only empty frames (e.g. brief motion blur).
+   */
+  predictFingerInWindow(code, startTs, endTs) {
+    const windowFrames = this.buffer.filter(
+      (f) => f.ts >= startTs && f.ts <= endTs && Array.isArray(f.hands) && f.hands.length > 0
+    );
+
+    if (windowFrames.length > 0) {
+      return evaluateFingerMatch(code, windowFrames, { useAllFrames: true });
+    }
+
+    const fallback = [...this.buffer]
+      .reverse()
+      .find((f) => endTs - f.ts <= 300 && Array.isArray(f.hands) && f.hands.length > 0);
+
+    if (fallback) {
+      return evaluateFingerMatch(code, [fallback], { useAllFrames: true });
+    }
+
+    return evaluateFingerMatch(code, []);
   }
 
   /**

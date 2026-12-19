@@ -295,14 +295,14 @@ export const PRACTICE_MODES = {
   },
 };
 
-export const MAX_MATCH_DISTANCE = 1.8;
+export const MAX_MATCH_DISTANCE = 2.3;
 
 /**
  * Evaluate which fingertip most likely pressed `code` using recent frame snapshots.
  *
  * @param {string} code - KeyboardEvent.code (e.g. 'KeyB', 'Space')
  * @param {Array<{ hands: Array<{ hand: 'Left'|'Right', tips: Record<string, { kx: number, ky: number }> }> }>} fingertipSamples
- * @param {{ maxDistance?: number, maxFrames?: number }} [options]
+ * @param {{ maxDistance?: number, maxFrames?: number, useAllFrames?: boolean }} [options]
  */
 export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   const key = KEYS[code];
@@ -314,22 +314,25 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   }
 
   const maxDistance = options.maxDistance ?? MAX_MATCH_DISTANCE;
-  const maxFrames = options.maxFrames ?? 2;
-  const recent = fingertipSamples.slice(-maxFrames);
+  const maxFrames = options.maxFrames ?? 12;
+  const recent = options.useAllFrames
+    ? fingertipSamples
+    : fingertipSamples.slice(-maxFrames);
 
-  // Track best (minimum) distance per finger ID across the recent frames
+  // Track best (minimum) distance per finger ID across non-empty frames
   const bestByFinger = new Map();
 
   for (const frame of recent) {
-    if (!frame || !Array.isArray(frame.hands)) continue;
+    if (!frame || !Array.isArray(frame.hands) || frame.hands.length === 0) continue;
     for (const hand of frame.hands) {
       if (!hand || !hand.tips) continue;
       for (const [fingerId, pt] of Object.entries(hand.tips)) {
         if (!pt || !Number.isFinite(pt.kx) || !Number.isFinite(pt.ky)) continue;
         let dist;
         if (code === 'Space') {
-          const clampedX = Math.max(2.0, Math.min(7.5, pt.kx));
-          dist = Math.hypot(pt.kx - clampedX, pt.ky - 3.1);
+          const clampedX = Math.max(1.5, Math.min(8.0, pt.kx));
+          const clampedY = Math.max(2.5, Math.min(3.9, pt.ky));
+          dist = Math.hypot(pt.kx - clampedX, pt.ky - clampedY);
         } else {
           dist = Math.hypot(pt.kx - key.kx, pt.ky - key.ky);
         }

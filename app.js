@@ -21,6 +21,8 @@ import { HAND_CONNECTIONS, HandTracker } from './hand-tracker.js';
 
 const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
 const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
+const CAM_LOOKBACK_MS = 60;
+const CAM_LOOKAHEAD_MS = 170;
 
 // True 4.5:1 ANSI Q->P / Z->/ proportions for a 16:9 canvas
 const DEFAULT_CORNERS = buildSquareCornersFromQP(
@@ -132,6 +134,10 @@ const state = {
   keyEls: new Map(),
   anchorDrillIdx: 0,
   activeHabitsTab: 'fingers',
+  promptGeneration: 0,
+  pendingEvals: [],
+  evalSeq: 0,
+  lastEvalSeq: 0,
 
   mode: 'habits',
   promptIdx: 0,
@@ -607,11 +613,112 @@ function renderLoop() {
       els.canvas.width = frame.width;
       els.canvas.height = frame.height;
     }
-    els.handsReadout.textContent = `Hands detected: ${frame.hands.length}`;
+    els.handsReadout.textContent = `Hands detected: ${frame.hands.length} · ${frame.fps} fps`;
   }
 
+  resolvePendingEvals(performance.now());
   drawScene(frame);
   state.rafId = requestAnimationFrame(renderLoop);
+}
+
+function commitEvaluation(job, camPred) {
+  const fused = fusePredictions(camPred, job.timingPred, job.keyInfo);
+  if (job.anchorLiftedMsg) {
+    fused.status = 'wrong';
+    fused.source = camPred.status === 'wrong' ? 'both' : 'timing';
+    fused.headline = job.anchorLiftedMsg;
+    fused.badge = 'Anchor lifted';
+  }
+
+  if (tracker.isRunning) {
+    state.hitRings.push({
+      kx: job.keyInfo.kx,
+      ky: job.keyInfo.ky,
+      code: job.code,
+      status:
+        fused.status === 'wrong'
+          ? 'wrong'
+          : fused.status === 'correct'
+            ? 'correct'
+            : camPred.status,
+      createdAt: performance.now(),
+    });
+  }
+
+  if (fused.status === 'correct') {
+    state.fingerEvaluated += 1;
+    state.fingerCorrect += 1;
+  } else if (fused.status === 'wrong') {
+    state.fingerEvaluated += 1;
+    const reason =
+      camPred.status === 'wrong'
+        ? camPred.predictedFinger
+        : job.anchorLiftedMsg
+          ? 'Lifted anchor'
+          : job.timingPred?.kind === 'overlap'
+            ? 'Overlap (2 fingers)'
+            : job.timingPred?.kind === 'shift'
+              ? 'Wrong Shift hand'
+              : 'Timing violation';
+    recordWrongFinger(job.code, reason);
+  } else if (state.activeHabitsTab === 'delays') {
+    renderHabits();
+  }
+
+  let promptClass = 'unknown';
+  let bannerStatus = 'idle';
+  if (fused.status === 'correct') {
+    bannerStatus = 'correct';
+    promptClass = 'ok';
+  } else if (fused.status === 'wrong' || fused.status === 'suspicious') {
+    bannerStatus = 'wrong';
+    promptClass = 'warn';
+  }
+
+  if (job.mode === 'sandbox') {
+    if (job.resultRef) {
+      job.resultRef.cls = promptClass;
+    }
+  } else if (job.resultIdx !== null && job.resultIdx !== undefined) {
+    state.results[job.resultIdx] = promptClass;
+  }
+
+  if (job.seq === state.lastEvalSeq) {
+    updateSignalChips(camPred, job.timingPred);
+    els.feedbackBanner.dataset.status = bannerStatus;
+    els.feedbackKey.textContent = job.keyInfo.label === 'Space' ? '␣' : job.keyInfo.label;
+    els.feedbackTitle.textContent = fused.headline;
+    els.feedbackMeta.textContent = fused.detail;
+    els.feedbackConfidence.textContent = fused.badge;
+  }
+
+  if (fused.status === 'wrong') {
+    flashKey(job.code, 'flash-wrong');
+  } else if (fused.status === 'correct') {
+    flashKey(job.code, 'flash-ok');
+  }
+
+  renderPrompt();
+  updateMetrics();
+}
+
+function resolvePendingEvals(now) {
+  if (state.pendingEvals.length === 0) return;
+  const remaining = [];
+  for (const job of state.pendingEvals) {
+    if (job.promptGeneration !== state.promptGeneration) {
+      continue;
+    }
+    if (now >= job.deadline) {
+      const camPred = tracker.isRunning
+        ? tracker.predictFingerInWindow(job.code, job.t0 - CAM_LOOKBACK_MS, job.deadline)
+        : { status: 'unknown', reason: 'Camera off' };
+      commitEvaluation(job, camPred);
+    } else {
+      remaining.push(job);
+    }
+  }
+  state.pendingEvals = remaining;
 }
 
 function drawScene(frame) {
@@ -1004,6 +1111,8 @@ function setMode(modeId, customPrompt = null) {
     ? 'Custom drill generated from your weakest keys.'
     : mode.description;
 
+  state.promptGeneration += 1;
+  state.pendingEvals = [];
   state.cursor = 0;
   state.currentCharErrored = false;
   state.results = [];
@@ -1309,9 +1418,6 @@ function handleKeyDown(ev) {
 
   const now = performance.now();
   const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts);
-  const cameraPred = tracker.isRunning
-    ? tracker.predictFingerForKey(ev.code)
-    : { status: 'unknown', reason: 'Camera off' };
 
   // Anchor enforcement check
   let anchorLiftedMsg = null;
@@ -1322,80 +1428,53 @@ function handleKeyDown(ev) {
     }
   }
 
-  const fused = fusePredictions(cameraPred, timingPred, keyInfo);
-  if (anchorLiftedMsg) {
-    fused.status = 'wrong';
-    fused.source = cameraPred.status === 'wrong' ? 'both' : 'timing';
-    fused.headline = anchorLiftedMsg;
-    fused.badge = 'Anchor lifted';
-  }
-
-  updateSignalChips(cameraPred, timingPred);
-
-  // Spawn ring on calibrated camera overlay
-  if (tracker.isRunning) {
-    state.hitRings.push({
-      kx: keyInfo.kx,
-      ky: keyInfo.ky,
-      code: ev.code,
-      status:
-        fused.status === 'wrong'
-          ? 'wrong'
-          : fused.status === 'correct'
-            ? 'correct'
-            : cameraPred.status,
-      createdAt: now,
-    });
-  }
-
-  if (fused.status === 'correct') {
-    state.fingerEvaluated += 1;
-    state.fingerCorrect += 1;
-  } else if (fused.status === 'wrong') {
-    state.fingerEvaluated += 1;
-    const reason =
-      cameraPred.status === 'wrong'
-        ? cameraPred.predictedFinger
-        : anchorLiftedMsg
-          ? 'Lifted anchor'
-          : timingPred?.kind === 'overlap'
-            ? 'Overlap (2 fingers)'
-            : timingPred?.kind === 'shift'
-              ? 'Wrong Shift hand'
-              : 'Timing violation';
-    recordWrongFinger(ev.code, reason);
-  } else if (state.activeHabitsTab === 'delays') {
-    renderHabits();
-  }
-
   const keyChar = keyInfo.char;
-  let bannerStatus = 'idle';
-  let bannerTitle = fused.headline;
-  let bannerMeta = fused.detail;
-  let bannerBadge = fused.badge;
-  let promptClass = 'unknown';
+  const seq = ++state.evalSeq;
+  state.lastEvalSeq = seq;
 
-  const applyFusedStyle = () => {
-    if (fused.status === 'correct') {
-      bannerStatus = 'correct';
-      promptClass = 'ok';
-      flashKey(ev.code, 'flash-ok');
-    } else if (fused.status === 'wrong' || fused.status === 'suspicious') {
-      bannerStatus = 'wrong';
-      promptClass = 'warn';
-      flashKey(ev.code, 'flash-wrong');
-    } else {
-      bannerStatus = 'idle';
-      promptClass = 'unknown';
-      flashKey(ev.code, 'flash-ok');
+  const scheduleOrCommit = (resultIdx, resultRef) => {
+    const job = {
+      seq,
+      code: ev.code,
+      keyInfo,
+      timingPred,
+      anchorLiftedMsg,
+      mode: state.mode,
+      promptGeneration: state.promptGeneration,
+      resultIdx,
+      resultRef,
+      t0: now,
+      deadline: now + CAM_LOOKAHEAD_MS,
+    };
+
+    if (tracker.isRunning) {
+      // Queue look-ahead evaluation so iPad/Iriun camera latency (~80-180ms)
+      // catches the fingertip landing on the keycap without slowing down typing.
+      state.pendingEvals.push(job);
+      const preliminaryCam = { status: 'unknown', reason: 'Checking camera…' };
+      updateSignalChips(preliminaryCam, timingPred);
+      els.signalCamera.textContent = 'Camera: Checking…';
+      els.feedbackBanner.dataset.status =
+        anchorLiftedMsg || timingPred?.status === 'violation' || timingPred?.status === 'suspicious'
+          ? 'wrong'
+          : 'idle';
+      els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
+      els.feedbackTitle.textContent =
+        anchorLiftedMsg || timingPred?.message || `Pressed ${keyInfo.label}`;
+      els.feedbackMeta.textContent = 'Waiting for camera frame to verify finger…';
+      els.feedbackConfidence.textContent = 'Tracking…';
+      return;
     }
+
+    commitEvaluation(job, { status: 'unknown', reason: 'Camera off' });
   };
 
   if (state.mode === 'sandbox') {
     state.totalTyped += 1;
     state.correctKeys += 1;
-    applyFusedStyle();
-    state.results.push({ char: keyChar, cls: promptClass });
+    const item = { char: keyChar, cls: 'unknown' };
+    state.results.push(item);
+    scheduleOrCommit(null, item);
   } else {
     const expectedChar = state.targetText[state.cursor]?.toLowerCase();
     const isRightKey = keyChar === expectedChar;
@@ -1404,9 +1483,10 @@ function handleKeyDown(ev) {
     if (isRightKey) {
       state.correctKeys += 1;
       state.currentCharErrored = false;
-      applyFusedStyle();
-      state.results[state.cursor] = promptClass;
+      const idx = state.cursor;
+      state.results[idx] = 'unknown';
       state.cursor += 1;
+      scheduleOrCommit(idx, null);
     } else if (keyChar === ' ' && expectedChar !== ' ') {
       // Space mid-word: skip only the rest of this word and stay aligned to the next word
       const nextSpace = state.targetText.indexOf(' ', state.cursor);
@@ -1421,42 +1501,51 @@ function handleKeyDown(ev) {
         state.cursor = state.targetText.length;
       }
       state.currentCharErrored = false;
-      bannerStatus = 'key-error';
-      bannerTitle = 'Skipped rest of word — aligned to next word';
-      bannerMeta =
+      const cameraPred = tracker.isRunning
+        ? tracker.predictFingerForKey(ev.code)
+        : { status: 'unknown', reason: 'Camera off' };
+      updateSignalChips(cameraPred, timingPred);
+      els.feedbackBanner.dataset.status = 'key-error';
+      els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
+      els.feedbackTitle.textContent = 'Skipped rest of word — aligned to next word';
+      els.feedbackMeta.textContent =
         cameraPred.status !== 'unknown'
           ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf).`
           : timingPred?.message || 'Keep typing from the next word.';
-      bannerBadge = 'Next word';
+      els.feedbackConfidence.textContent = 'Next word';
       flashKey(ev.code, 'flash-err');
     } else {
       // Wrong key: stay on the current character so the rest of the sentence never shifts out of sync
       state.currentCharErrored = true;
-      bannerStatus = 'key-error';
-      bannerTitle = `Wrong key: pressed "${keyInfo.label}", expected "${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()}"`;
-      bannerMeta =
+      const cameraPred = tracker.isRunning
+        ? tracker.predictFingerForKey(ev.code)
+        : { status: 'unknown', reason: 'Camera off' };
+      updateSignalChips(cameraPred, timingPred);
+      els.feedbackBanner.dataset.status = 'key-error';
+      els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
+      els.feedbackTitle.textContent = `Wrong key: pressed "${keyInfo.label}", expected "${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()}"`;
+      els.feedbackMeta.textContent =
         cameraPred.status !== 'unknown'
           ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf). Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} to continue.`
           : timingPred?.message || `Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} (or Space to jump to the next word).`;
-      bannerBadge = 'Key miss';
+      els.feedbackConfidence.textContent = 'Key miss';
       flashKey(ev.code, 'flash-err');
     }
 
     if (state.cursor >= state.targetText.length) {
       state.promptIdx += 1;
+      const doneGen = state.promptGeneration;
       setTimeout(() => {
-        if (state.mode !== 'sandbox' && state.cursor >= state.targetText.length) {
+        if (
+          state.mode !== 'sandbox' &&
+          state.promptGeneration === doneGen &&
+          state.cursor >= state.targetText.length
+        ) {
           setMode(state.mode);
         }
-      }, 500);
+      }, 700);
     }
   }
-
-  els.feedbackBanner.dataset.status = bannerStatus;
-  els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
-  els.feedbackTitle.textContent = bannerTitle;
-  els.feedbackMeta.textContent = bannerMeta;
-  els.feedbackConfidence.textContent = bannerBadge;
 
   renderPrompt();
   highlightTargetKey();
