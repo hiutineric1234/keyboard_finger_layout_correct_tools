@@ -1,0 +1,1657 @@
+import {
+  ANCHOR_DRILLS,
+  CALIBRATION_ANCHORS,
+  CHAR_TO_CODE,
+  FINGERS,
+  FINGER_ORDER,
+  KEY_ROWS,
+  KEYS,
+  PRACTICE_MODES,
+} from './keyboard-map.js';
+import { TimingAnalyzer, fusePredictions } from './timing-analyzer.js';
+import {
+  applyHomography,
+  buildSquareCornersFromQP,
+  computeHomography,
+  fitCornersFromHomeRow,
+  invert3x3,
+  transformCorners,
+} from './homography.js';
+import { HAND_CONNECTIONS, HandTracker } from './hand-tracker.js';
+
+const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
+const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
+
+// True 4.5:1 ANSI Q->P / Z->/ proportions for a 16:9 canvas
+const DEFAULT_CORNERS = buildSquareCornersFromQP(
+  { x: 0.14, y: 0.36 },
+  { x: 0.74, y: 0.36 },
+  16,
+  9
+);
+
+const ANCHOR_DST = CALIBRATION_ANCHORS.map((a) => ({ x: a.kx, y: a.ky }));
+
+// DOM refs
+const els = {
+  metricWpm: document.getElementById('metricWpm'),
+  metricKeyAcc: document.getElementById('metricKeyAcc'),
+  metricFingerAcc: document.getElementById('metricFingerAcc'),
+  metricDelay: document.getElementById('metricDelay'),
+
+  trackerStatus: document.getElementById('trackerStatus'),
+  cameraSelect: document.getElementById('cameraSelect'),
+  refreshCamerasBtn: document.getElementById('refreshCamerasBtn'),
+  toggleCameraBtn: document.getElementById('toggleCameraBtn'),
+
+  rotateBtn: document.getElementById('rotateBtn'),
+  toggleMirror: document.getElementById('toggleMirror'),
+  toggleSwapHands: document.getElementById('toggleSwapHands'),
+  toggleShowGrid: document.getElementById('toggleShowGrid'),
+  zoomSlider: document.getElementById('zoomSlider'),
+  zoomValue: document.getElementById('zoomValue'),
+  resetViewBtn: document.getElementById('resetViewBtn'),
+  autoFitHandsBtn: document.getElementById('autoFitHandsBtn'),
+  twoClickCalibBtn: document.getElementById('twoClickCalibBtn'),
+  tapCalibBtn: document.getElementById('tapCalibBtn'),
+  clickCalibBtn: document.getElementById('clickCalibBtn'),
+  resetCornersBtn: document.getElementById('resetCornersBtn'),
+
+  tuneWDown: document.getElementById('tuneWDown'),
+  tuneWUp: document.getElementById('tuneWUp'),
+  tuneHDown: document.getElementById('tuneHDown'),
+  tuneHUp: document.getElementById('tuneHUp'),
+  tuneTiltCCW: document.getElementById('tuneTiltCCW'),
+  tuneTiltCW: document.getElementById('tuneTiltCW'),
+
+  canvas: document.getElementById('cameraCanvas'),
+  calibBanner: document.getElementById('calibBanner'),
+  calibBannerText: document.getElementById('calibBannerText'),
+  cancelCalibBtn: document.getElementById('cancelCalibBtn'),
+  cameraPlaceholder: document.getElementById('cameraPlaceholder'),
+  handsReadout: document.getElementById('handsReadout'),
+  delegateReadout: document.getElementById('delegateReadout'),
+
+  modePills: document.getElementById('modePills'),
+  restartBtn: document.getElementById('restartBtn'),
+  modeDescription: document.getElementById('modeDescription'),
+
+  feedbackBanner: document.getElementById('feedbackBanner'),
+  feedbackKey: document.getElementById('feedbackKey'),
+  feedbackTitle: document.getElementById('feedbackTitle'),
+  feedbackMeta: document.getElementById('feedbackMeta'),
+  feedbackConfidence: document.getElementById('feedbackConfidence'),
+  signalCamera: document.getElementById('signalCamera'),
+  signalTiming: document.getElementById('signalTiming'),
+
+  promptCard: document.getElementById('promptCard'),
+  anchorBar: document.getElementById('anchorBar'),
+  anchorInstruction: document.getElementById('anchorInstruction'),
+  anchorStatusBadge: document.getElementById('anchorStatusBadge'),
+  nextAnchorDrillBtn: document.getElementById('nextAnchorDrillBtn'),
+  promptText: document.getElementById('promptText'),
+
+  fingerLegend: document.getElementById('fingerLegend'),
+  onscreenKeyboard: document.getElementById('onscreenKeyboard'),
+
+  habitsTabs: document.getElementById('habitsTabs'),
+  habitsList: document.getElementById('habitsList'),
+  clearHabitsBtn: document.getElementById('clearHabitsBtn'),
+  drillWeakBtn: document.getElementById('drillWeakBtn'),
+
+  ipadModal: document.getElementById('ipadModal'),
+  openIpadModalBtn: document.getElementById('openIpadModalBtn'),
+  openIpadModalBtn2: document.getElementById('openIpadModalBtn2'),
+  closeIpadModalBtn: document.getElementById('closeIpadModalBtn'),
+  closeIpadModalBtn2: document.getElementById('closeIpadModalBtn2'),
+};
+
+const ctx = els.canvas.getContext('2d');
+const tracker = new HandTracker();
+const timing = new TimingAnalyzer();
+
+// State
+const state = {
+  corners: loadCorners(),
+  settings: loadSettings(),
+  H_keyToImg: null, // maps (kx, ky) -> normalized image (x, y)
+  H_imgToKey: null, // maps normalized image (x, y) -> (kx, ky)
+
+  dragIndex: -1,
+  dragMode: null, // 'corner' | 'grid' | 'pan' | null
+  dragStartNorm: null,
+  dragStartCorners: null,
+  dragStartPan: null,
+  hoverIndex: -1,
+
+  calibMode: null, // null | 'home-row' | 'two-click' | 'tap' | 'click'
+  calibStep: 0,
+  twoClickQ: null,
+
+  hitRings: [], // { kx, ky, code, status, createdAt }
+  keyEls: new Map(),
+  anchorDrillIdx: 0,
+  activeHabitsTab: 'fingers',
+
+  mode: 'habits',
+  promptIdx: 0,
+  targetText: '',
+  cursor: 0,
+  results: [], // per-char in prompt mode OR tape items in sandbox
+  startTime: null,
+
+  totalTyped: 0,
+  correctKeys: 0,
+  fingerEvaluated: 0,
+  fingerCorrect: 0,
+
+  activeShifts: new Set(),
+  habitStats: new Map(), // code -> { wrongCount, wrongFingers: Map<fingerId, count> }
+  lastFrameImage: null,
+  rafId: null,
+};
+
+// Persistence helpers
+function loadCorners() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CALIB);
+    if (!raw) return DEFAULT_CORNERS.map((p) => ({ ...p }));
+    const parsed = JSON.parse(raw);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 4 &&
+      parsed.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+    ) {
+      return parsed.map((p) => ({
+        x: Math.max(0.02, Math.min(0.98, p.x)),
+        y: Math.max(0.02, Math.min(0.98, p.y)),
+      }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_CORNERS.map((p) => ({ ...p }));
+}
+
+function saveCorners() {
+  try {
+    localStorage.setItem(STORAGE_KEY_CALIB, JSON.stringify(state.corners));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadSettings() {
+  const defaults = {
+    mirrorX: false,
+    rotation: 0,
+    zoom: 1.0,
+    panX: 0,
+    panY: 0,
+    swapHands: false,
+    showGrid: true,
+    deviceId: '',
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    const merged = { ...defaults, ...parsed };
+    if (parsed.rotation === undefined && parsed.rotate180 === true) {
+      merged.rotation = 180;
+    }
+    delete merged.rotate180;
+    merged.rotation = ((Math.round((Number(merged.rotation) || 0) / 90) * 90) % 360 + 360) % 360;
+    merged.zoom = Math.max(1, Math.min(3, Number(merged.zoom) || 1));
+    merged.panX = Math.max(-0.45, Math.min(0.45, Number(merged.panX) || 0));
+    merged.panY = Math.max(-0.45, Math.min(0.45, Number(merged.panY) || 0));
+    return merged;
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(state.settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function recomputeHomographies() {
+  const imgToKey = computeHomography(state.corners, ANCHOR_DST);
+  const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
+  state.H_imgToKey = imgToKey;
+  state.H_keyToImg = keyToImg;
+}
+
+// Status helper
+function setStatus(text, kind = 'idle') {
+  els.trackerStatus.textContent = text;
+  els.trackerStatus.dataset.state = kind;
+}
+
+// Camera controls
+async function populateCameraList(preferredId) {
+  const devices = await tracker.listVideoDevices();
+  const prev = preferredId || els.cameraSelect.value || state.settings.deviceId;
+  els.cameraSelect.innerHTML = '';
+
+  if (devices.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Default camera';
+    els.cameraSelect.appendChild(opt);
+    return;
+  }
+
+  for (const d of devices) {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    opt.textContent = d.label;
+    els.cameraSelect.appendChild(opt);
+  }
+
+  if (prev && devices.some((d) => d.deviceId === prev)) {
+    els.cameraSelect.value = prev;
+  }
+}
+
+async function handleToggleCamera() {
+  els.toggleCameraBtn.blur();
+  if (tracker.isRunning) {
+    tracker.stopCamera();
+    state.lastFrameImage = null;
+    els.toggleCameraBtn.textContent = 'Start Camera';
+    els.cameraPlaceholder.hidden = false;
+    els.handsReadout.textContent = 'Hands detected: 0';
+    setStatus('Camera off', 'idle');
+    return;
+  }
+
+  els.toggleCameraBtn.disabled = true;
+  try {
+    setStatus('Requesting camera…', 'loading');
+    const selectedId = els.cameraSelect.value || undefined;
+    const devices = await tracker.startCamera(selectedId);
+    state.settings.deviceId = tracker.activeDeviceId || selectedId || '';
+    saveSettings();
+
+    // Update dropdown with friendly labels now available after permission grant
+    els.cameraSelect.innerHTML = '';
+    for (const d of devices) {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label;
+      els.cameraSelect.appendChild(opt);
+    }
+    if (tracker.activeDeviceId) {
+      els.cameraSelect.value = tracker.activeDeviceId;
+    }
+
+    els.cameraPlaceholder.hidden = true;
+    els.toggleCameraBtn.textContent = 'Stop Camera';
+
+    // Load MediaPipe model if not yet loaded
+    if (!tracker.handLandmarker) {
+      setStatus('Loading hand model…', 'loading');
+      const delegate = await tracker.initModel((msg) => setStatus(msg, 'loading'));
+      if (delegate) {
+        els.delegateReadout.textContent = `Model: MediaPipe (${delegate})`;
+      }
+    }
+
+    setStatus('Tracking active', 'ready');
+  } catch (err) {
+    console.error('Camera start failed:', err);
+    tracker.stopCamera();
+    els.cameraPlaceholder.hidden = false;
+    els.toggleCameraBtn.textContent = 'Start Camera';
+    setStatus(`Camera error: ${err?.name || 'unavailable'}`, 'error');
+  } finally {
+    els.toggleCameraBtn.disabled = false;
+  }
+}
+
+async function handleCameraSwitch() {
+  state.settings.deviceId = els.cameraSelect.value;
+  saveSettings();
+  els.cameraSelect.blur();
+  if (tracker.isRunning) {
+    tracker.stopCamera();
+    await handleToggleCamera();
+  }
+}
+
+// Calibration pointer handling
+function pointerToNorm(ev) {
+  const rect = els.canvas.getBoundingClientRect();
+  return {
+    x: Math.max(0.01, Math.min(0.99, (ev.clientX - rect.left) / rect.width)),
+    y: Math.max(0.01, Math.min(0.99, (ev.clientY - rect.top) / rect.height)),
+  };
+}
+
+function findNearestCorner(normPt) {
+  const w = els.canvas.width;
+  const h = els.canvas.height;
+  let best = -1;
+  let bestDist = 26; // px threshold
+  for (let i = 0; i < state.corners.length; i++) {
+    const c = state.corners[i];
+    const dist = Math.hypot((c.x - normPt.x) * w, (c.y - normPt.y) * h);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function isPointInPolygon(pt, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x, yi = poly[i].y;
+    const xj = poly[j].x, yj = poly[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function startCalibrationWizard(mode) {
+  state.calibMode = mode;
+  state.calibStep = 0;
+  state.twoClickQ = null;
+  els.autoFitHandsBtn.classList.toggle('btn-active', mode === 'home-row');
+  els.twoClickCalibBtn.classList.toggle('btn-active', mode === 'two-click');
+  els.tapCalibBtn.classList.toggle('btn-active', mode === 'tap');
+  els.clickCalibBtn.classList.toggle('btn-active', mode === 'click');
+  els.calibBanner.hidden = false;
+  els.canvas.style.cursor = mode === 'click' || mode === 'two-click' ? 'crosshair' : 'default';
+  updateCalibrationBanner();
+}
+
+function updateCalibrationBanner(warningText = null) {
+  if (!state.calibMode) return;
+  if (warningText) {
+    els.calibBannerText.textContent = warningText;
+    return;
+  }
+  if (state.calibMode === 'home-row') {
+    els.calibBannerText.textContent =
+      'Rest hands on A S D F  J K L ; (feel bumps on F & J), then press Space (Esc to cancel)';
+    return;
+  }
+  if (state.calibMode === 'two-click') {
+    els.calibBannerText.textContent =
+      state.calibStep === 0
+        ? 'Step 1/2: Click the center of Q on the video (Esc to cancel)'
+        : 'Step 2/2: Click the center of P on the video (Esc to cancel)';
+    return;
+  }
+  const anchor = CALIBRATION_ANCHORS[state.calibStep];
+  if (!anchor) return;
+  const stepNum = state.calibStep + 1;
+  if (state.calibMode === 'tap') {
+    els.calibBannerText.textContent = `Step ${stepNum}/4: Put your finger on ${anchor.label} and press ${anchor.label} (Esc to cancel)`;
+  } else {
+    els.calibBannerText.textContent = `Step ${stepNum}/4: Click the center of ${anchor.label} on the video (Esc to cancel)`;
+  }
+}
+
+function cancelCalibrationWizard(statusMsg = null) {
+  state.calibMode = null;
+  state.calibStep = 0;
+  state.twoClickQ = null;
+  els.autoFitHandsBtn.classList.remove('btn-active');
+  els.twoClickCalibBtn.classList.remove('btn-active');
+  els.tapCalibBtn.classList.remove('btn-active');
+  els.clickCalibBtn.classList.remove('btn-active');
+  els.calibBanner.hidden = true;
+  els.canvas.style.cursor = 'default';
+  if (statusMsg && tracker.isRunning) {
+    setStatus(statusMsg, 'ready');
+  }
+}
+
+function commitCalibrationStep(normPt) {
+  const anchor = CALIBRATION_ANCHORS[state.calibStep];
+  state.corners[state.calibStep] = {
+    x: Math.max(0.01, Math.min(0.99, normPt.x)),
+    y: Math.max(0.01, Math.min(0.99, normPt.y)),
+  };
+  recomputeHomographies();
+  state.hitRings.push({
+    kx: anchor.kx,
+    ky: anchor.ky,
+    code: anchor.code,
+    status: 'correct',
+    createdAt: performance.now(),
+  });
+
+  state.calibStep += 1;
+  if (state.calibStep >= CALIBRATION_ANCHORS.length) {
+    saveCorners();
+    cancelCalibrationWizard('Calibration saved');
+  } else {
+    updateCalibrationBanner();
+  }
+}
+
+function setupCanvasInteractions() {
+  els.canvas.addEventListener('pointerdown', (ev) => {
+    const pt = pointerToNorm(ev);
+
+    if (state.calibMode === 'two-click') {
+      if (state.calibStep === 0) {
+        state.twoClickQ = pt;
+        state.calibStep = 1;
+        updateCalibrationBanner();
+      } else if (state.twoClickQ) {
+        const distPx = Math.hypot(
+          (pt.x - state.twoClickQ.x) * els.canvas.width,
+          (pt.y - state.twoClickQ.y) * els.canvas.height
+        );
+        if (distPx < 20) {
+          updateCalibrationBanner('Click P further away from Q (Esc to cancel)');
+          return;
+        }
+        state.corners = buildSquareCornersFromQP(
+          state.twoClickQ,
+          pt,
+          els.canvas.width,
+          els.canvas.height
+        );
+        recomputeHomographies();
+        saveCorners();
+        cancelCalibrationWizard('Square grid fitted!');
+      }
+      return;
+    }
+
+    if (state.calibMode === 'click') {
+      commitCalibrationStep(pt);
+      return;
+    }
+
+    const idx = findNearestCorner(pt);
+    if (idx !== -1) {
+      state.dragMode = 'corner';
+      state.dragIndex = idx;
+      els.canvas.setPointerCapture(ev.pointerId);
+      els.canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (isPointInPolygon(pt, state.corners)) {
+      state.dragMode = 'grid';
+      state.dragStartNorm = pt;
+      state.dragStartCorners = state.corners.map((c) => ({ ...c }));
+      els.canvas.setPointerCapture(ev.pointerId);
+      els.canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (state.settings.zoom > 1.0) {
+      state.dragMode = 'pan';
+      state.dragStartNorm = pt;
+      state.dragStartPan = { x: state.settings.panX, y: state.settings.panY };
+      els.canvas.setPointerCapture(ev.pointerId);
+      els.canvas.style.cursor = 'grabbing';
+    }
+  });
+
+  els.canvas.addEventListener('pointermove', (ev) => {
+    const pt = pointerToNorm(ev);
+
+    if (state.calibMode === 'click' || state.calibMode === 'two-click') {
+      els.canvas.style.cursor = 'crosshair';
+      return;
+    }
+
+    if (state.dragMode === 'corner' && state.dragIndex !== -1) {
+      state.corners[state.dragIndex] = pt;
+      recomputeHomographies();
+      return;
+    }
+
+    if (state.dragMode === 'grid' && state.dragStartNorm && state.dragStartCorners) {
+      const dx = pt.x - state.dragStartNorm.x;
+      const dy = pt.y - state.dragStartNorm.y;
+      state.corners = state.dragStartCorners.map((c) => ({
+        x: Math.max(0.01, Math.min(0.99, c.x + dx)),
+        y: Math.max(0.01, Math.min(0.99, c.y + dy)),
+      }));
+      recomputeHomographies();
+      return;
+    }
+
+    if (state.dragMode === 'pan' && state.dragStartNorm && state.dragStartPan) {
+      const dx = pt.x - state.dragStartNorm.x;
+      const dy = pt.y - state.dragStartNorm.y;
+      state.settings.panX = Math.max(-0.45, Math.min(0.45, state.dragStartPan.x + dx));
+      state.settings.panY = Math.max(-0.45, Math.min(0.45, state.dragStartPan.y + dy));
+      tracker.setOrientation({ panX: state.settings.panX, panY: state.settings.panY });
+      return;
+    }
+
+    const hover = findNearestCorner(pt);
+    state.hoverIndex = hover;
+    if (hover !== -1) {
+      els.canvas.style.cursor = 'grab';
+    } else if (isPointInPolygon(pt, state.corners)) {
+      els.canvas.style.cursor = 'move';
+    } else if (state.settings.zoom > 1.0) {
+      els.canvas.style.cursor = 'grab';
+    } else {
+      els.canvas.style.cursor = 'default';
+    }
+  });
+
+  const endDrag = (ev) => {
+    if (!state.dragMode) return;
+    if (state.dragMode === 'corner' || state.dragMode === 'grid') {
+      saveCorners();
+    } else if (state.dragMode === 'pan') {
+      saveSettings();
+    }
+    state.dragMode = null;
+    state.dragIndex = -1;
+    state.dragStartNorm = null;
+    state.dragStartCorners = null;
+    state.dragStartPan = null;
+    if (els.canvas.hasPointerCapture?.(ev.pointerId)) {
+      els.canvas.releasePointerCapture(ev.pointerId);
+    }
+    els.canvas.style.cursor = state.hoverIndex !== -1 ? 'grab' : 'default';
+  };
+
+  els.canvas.addEventListener('pointerup', endDrag);
+  els.canvas.addEventListener('pointercancel', endDrag);
+  els.canvas.addEventListener('pointerleave', () => {
+    if (!state.dragMode) {
+      state.hoverIndex = -1;
+      els.canvas.style.cursor =
+        state.calibMode === 'click' || state.calibMode === 'two-click' ? 'crosshair' : 'default';
+    }
+  });
+
+  els.canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      if (state.calibMode === 'click' || state.calibMode === 'two-click') return;
+      ev.preventDefault();
+      const factor = ev.deltaY < 0 ? 1.04 : 0.96;
+      state.corners = transformCorners(state.corners, els.canvas.width, els.canvas.height, {
+        scaleX: factor,
+        scaleY: factor,
+      });
+      recomputeHomographies();
+      saveCorners();
+    },
+    { passive: false }
+  );
+}
+
+// Rendering loop
+function renderLoop() {
+  const frame = tracker.processFrame(state.H_imgToKey);
+  if (frame) {
+    state.lastFrameImage = frame;
+    if (els.canvas.width !== frame.width || els.canvas.height !== frame.height) {
+      els.canvas.width = frame.width;
+      els.canvas.height = frame.height;
+    }
+    els.handsReadout.textContent = `Hands detected: ${frame.hands.length}`;
+  }
+
+  drawScene(frame);
+  state.rafId = requestAnimationFrame(renderLoop);
+}
+
+function drawScene(frame) {
+  const w = els.canvas.width;
+  const h = els.canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (frame) {
+    ctx.drawImage(frame.canvas, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  if (state.settings.showGrid && state.H_keyToImg) {
+    drawProjectedKeyboard(w, h, frame);
+  }
+
+  if (frame && frame.hands.length > 0) {
+    drawHands(frame.hands, w, h);
+  }
+
+  drawHitRings(w, h);
+  drawCalibrationPins(w, h);
+}
+
+function getHoveredKeyCodes(frame) {
+  const hovered = new Set();
+  if (!frame || !Array.isArray(frame.hands) || frame.hands.length === 0) return hovered;
+
+  const keyList = Object.values(KEYS);
+  for (const hand of frame.hands) {
+    if (!hand.tips) continue;
+    for (const tip of Object.values(hand.tips)) {
+      if (!tip || !Number.isFinite(tip.kx) || !Number.isFinite(tip.ky)) continue;
+      let bestCode = null;
+      let bestDist = 0.65;
+      for (const k of keyList) {
+        let d;
+        if (k.code === 'Space') {
+          const cx = Math.max(2.0, Math.min(7.5, tip.kx));
+          d = Math.hypot(tip.kx - cx, tip.ky - 3.1);
+        } else {
+          d = Math.hypot(tip.kx - k.kx, tip.ky - k.ky);
+        }
+        if (d < bestDist) {
+          bestDist = d;
+          bestCode = k.code;
+        }
+      }
+      if (bestCode) hovered.add(bestCode);
+    }
+  }
+  return hovered;
+}
+
+function drawProjectedKeyboard(w, h, frame) {
+  const nextChar =
+    state.mode !== 'sandbox' && state.cursor < state.targetText.length
+      ? state.targetText[state.cursor].toLowerCase()
+      : null;
+  const nextCode = nextChar ? CHAR_TO_CODE[nextChar] : null;
+  const hoveredCodes = getHoveredKeyCodes(frame);
+
+  ctx.save();
+  ctx.lineWidth = 1.25;
+  ctx.font = `600 ${Math.max(10, Math.round(h * 0.022))}px Consolas, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (const key of Object.values(KEYS)) {
+    const hw = key.code === 'Space' ? 2.75 : 0.44;
+    const hh = 0.42;
+    const quadKey = [
+      { x: key.kx - hw, y: key.ky - hh },
+      { x: key.kx + hw, y: key.ky - hh },
+      { x: key.kx + hw, y: key.ky + hh },
+      { x: key.kx - hw, y: key.ky + hh },
+    ];
+    const quadImg = quadKey.map((pt) => applyHomography(state.H_keyToImg, pt));
+    if (quadImg.some((p) => !p)) continue;
+
+    const fingerId = key.expectedFingers[0];
+    const color = FINGERS[fingerId]?.color || '#94a3b8';
+    const isTarget = key.code === nextCode;
+    const isHovered = hoveredCodes.has(key.code);
+
+    ctx.beginPath();
+    ctx.moveTo(quadImg[0].x * w, quadImg[0].y * h);
+    for (let i = 1; i < 4; i++) {
+      ctx.lineTo(quadImg[i].x * w, quadImg[i].y * h);
+    }
+    ctx.closePath();
+
+    if (isHovered) {
+      ctx.fillStyle = isTarget ? hexToRgba(color, 0.48) : 'rgba(224, 242, 254, 0.24)';
+      ctx.strokeStyle = isTarget ? '#ffffff' : 'rgba(186, 230, 253, 0.95)';
+      ctx.lineWidth = 2.6;
+    } else {
+      ctx.fillStyle = isTarget ? hexToRgba(color, 0.36) : hexToRgba(color, 0.14);
+      ctx.strokeStyle = isTarget ? color : hexToRgba(color, 0.72);
+      ctx.lineWidth = isTarget ? 2.5 : 1.6;
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    const center = applyHomography(state.H_keyToImg, { x: key.kx, y: key.ky });
+    if (center) {
+      const label = key.label === 'Space' ? 'SPACE' : key.label;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(7, 10, 16, 0.85)';
+      ctx.strokeText(label, center.x * w, center.y * h);
+      ctx.fillStyle = isTarget || isHovered ? '#ffffff' : 'rgba(241, 245, 249, 0.92)';
+      ctx.fillText(label, center.x * w, center.y * h);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawHands(hands, w, h) {
+  ctx.save();
+  for (const hand of hands) {
+    const lms = hand.landmarks;
+    // Draw subtle skeleton
+    ctx.strokeStyle = hand.hand === 'Left' ? 'rgba(74, 222, 128, 0.55)' : 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const [a, b] of HAND_CONNECTIONS) {
+      const p1 = lms[a];
+      const p2 = lms[b];
+      if (!p1 || !p2) continue;
+      ctx.moveTo(p1.x * w, p1.y * h);
+      ctx.lineTo(p2.x * w, p2.y * h);
+    }
+    ctx.stroke();
+
+    // Draw fingertip dots
+    for (const [fingerId, tip] of Object.entries(hand.tips)) {
+      const color = FINGERS[fingerId]?.color || '#ffffff';
+      const px = tip.nx * w;
+      const py = tip.ny * h;
+      ctx.beginPath();
+      ctx.arc(px, py, 7, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#0b0f17';
+      ctx.stroke();
+    }
+
+    // Wrist L/R badge
+    if (hand.wrist) {
+      const wx = hand.wrist.x * w;
+      const wy = hand.wrist.y * h;
+      ctx.fillStyle = 'rgba(11, 15, 23, 0.85)';
+      ctx.strokeStyle = hand.hand === 'Left' ? '#4ade80' : '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hand.hand === 'Left' ? 'L' : 'R', wx, wy + 0.5);
+    }
+  }
+  ctx.restore();
+}
+
+function drawHitRings(w, h) {
+  if (!state.H_keyToImg || state.hitRings.length === 0) return;
+  const now = performance.now();
+  const duration = 650;
+
+  ctx.save();
+  state.hitRings = state.hitRings.filter((ring) => {
+    const age = now - ring.createdAt;
+    if (age > duration) return false;
+
+    const t = age / duration;
+    const center = applyHomography(state.H_keyToImg, { x: ring.kx, y: ring.ky });
+    if (!center) return false;
+
+    const radius = 12 + t * 28;
+    const alpha = 1 - t;
+    const rgb =
+      ring.status === 'correct'
+        ? '74, 222, 128'
+        : ring.status === 'wrong'
+          ? '248, 113, 113'
+          : '148, 163, 184';
+
+    ctx.beginPath();
+    ctx.arc(center.x * w, center.y * h, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 4 * (1 - t * 0.5);
+    ctx.stroke();
+    return true;
+  });
+  ctx.restore();
+}
+
+function drawCalibrationPins(w, h) {
+  ctx.save();
+  // Outline polygon connecting Q -> P -> / -> Z
+  ctx.beginPath();
+  ctx.moveTo(state.corners[0].x * w, state.corners[0].y * h);
+  for (let i = 1; i < 4; i++) {
+    ctx.lineTo(state.corners[i].x * w, state.corners[i].y * h);
+  }
+  ctx.closePath();
+  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (let i = 0; i < 4; i++) {
+    const c = state.corners[i];
+    const anchor = CALIBRATION_ANCHORS[i];
+    const px = c.x * w;
+    const py = c.y * h;
+    const active = i === state.dragIndex || i === state.hoverIndex;
+
+    ctx.beginPath();
+    ctx.arc(px, py, active ? 16 : 13, 0, Math.PI * 2);
+    ctx.fillStyle = active ? 'rgba(14, 165, 233, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = active ? '#ffffff' : '#38bdf8';
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(anchor.label, px, py + 0.5);
+  }
+
+  // Preview marker for Q during 2-Click Fit step 2/2
+  if (state.calibMode === 'two-click' && state.calibStep === 1 && state.twoClickQ) {
+    const qx = state.twoClickQ.x * w;
+    const qy = state.twoClickQ.y * h;
+    ctx.beginPath();
+    ctx.arc(qx, qy, 16, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.92)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#070a10';
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Q', qx, qy + 0.5);
+  }
+  ctx.restore();
+}
+
+function hexToRgba(hex, alpha) {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// On-screen keyboard & legend
+function buildKeyboardUI() {
+  els.fingerLegend.innerHTML = '';
+  for (const fid of FINGER_ORDER) {
+    const f = FINGERS[fid];
+    const chip = document.createElement('span');
+    chip.className = 'finger-chip';
+    chip.innerHTML = `<i style="background:${f.color}"></i>${f.shortLabel}`;
+    els.fingerLegend.appendChild(chip);
+  }
+
+  els.onscreenKeyboard.innerHTML = '';
+  state.keyEls.clear();
+
+  KEY_ROWS.forEach((rowCodes, rowIdx) => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'kb-row';
+    rowEl.dataset.row = String(rowIdx);
+
+    for (const code of rowCodes) {
+      const k = KEYS[code];
+      const keyEl = document.createElement('div');
+      keyEl.className = `kb-key${code === 'Space' ? ' space' : ''}`;
+      keyEl.style.setProperty('--finger-color', FINGERS[k.expectedFingers[0]].color);
+      keyEl.textContent = k.label === 'Space' ? 'SPACE' : k.label;
+      keyEl.title = `${k.label}: ${k.expectedFingers.map((id) => FINGERS[id].label).join(' or ')}`;
+      rowEl.appendChild(keyEl);
+      state.keyEls.set(code, keyEl);
+    }
+
+    els.onscreenKeyboard.appendChild(rowEl);
+  });
+}
+
+function flashKey(code, cls) {
+  const el = state.keyEls.get(code);
+  if (!el) return;
+  el.classList.remove('flash-ok', 'flash-wrong', 'flash-err');
+  void el.offsetWidth;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 260);
+}
+
+function highlightTargetKey() {
+  for (const el of state.keyEls.values()) {
+    el.classList.remove('target');
+  }
+  if (state.mode === 'sandbox' || state.cursor >= state.targetText.length) return;
+  const ch = state.targetText[state.cursor].toLowerCase();
+  const code = CHAR_TO_CODE[ch];
+  const el = code ? state.keyEls.get(code) : null;
+  if (el) el.classList.add('target');
+}
+
+function getCurrentAnchorDrill() {
+  return ANCHOR_DRILLS[state.anchorDrillIdx % ANCHOR_DRILLS.length];
+}
+
+function updateAnchorStatusBadge() {
+  if (state.mode !== 'anchor') {
+    els.anchorBar.hidden = true;
+    return;
+  }
+  const drill = getCurrentAnchorDrill();
+  const held = timing.isKeyHeld(drill.anchorCode);
+  els.anchorBar.hidden = false;
+  els.anchorInstruction.innerHTML = `<strong>${escapeHtml(drill.title)}:</strong> Hold <strong>${escapeHtml(drill.anchorLabel)}</strong> with ${escapeHtml(drill.anchorFinger)}, tap ${escapeHtml(drill.targetFinger)} keys`;
+  els.anchorStatusBadge.dataset.held = String(held);
+  els.anchorStatusBadge.textContent = held ? `${drill.anchorLabel} HELD ✓` : `Hold ${drill.anchorLabel}`;
+}
+
+function updateSignalChips(cameraPred, timingPred) {
+  if (!tracker.isRunning) {
+    els.signalCamera.textContent = 'Camera: Off';
+    els.signalCamera.dataset.state = 'idle';
+  } else if (cameraPred.status === 'correct') {
+    els.signalCamera.textContent = `Camera: ✓ ${FINGERS[cameraPred.predictedFinger]?.shortLabel || ''}`;
+    els.signalCamera.dataset.state = 'ok';
+  } else if (cameraPred.status === 'wrong') {
+    els.signalCamera.textContent = `Camera: ✗ ${FINGERS[cameraPred.predictedFinger]?.shortLabel || ''}`;
+    els.signalCamera.dataset.state = 'err';
+  } else {
+    els.signalCamera.textContent = 'Camera: Low conf';
+    els.signalCamera.dataset.state = 'idle';
+  }
+
+  if (!timingPred) {
+    els.signalTiming.textContent = 'Timing: Ready';
+    els.signalTiming.dataset.state = 'idle';
+    return;
+  }
+
+  const msLabel = timingPred.iki !== null && timingPred.iki !== undefined ? `${timingPred.iki}ms` : 'ready';
+  if (timingPred.status === 'violation') {
+    els.signalTiming.textContent = `Timing: ✗ ${timingPred.kind === 'shift' ? 'Shift' : 'Overlap'}`;
+    els.signalTiming.dataset.state = 'err';
+  } else if (timingPred.status === 'suspicious') {
+    els.signalTiming.textContent = `Timing: ⚠ ${msLabel}`;
+    els.signalTiming.dataset.state = 'warn';
+  } else {
+    els.signalTiming.textContent = `Timing: ${msLabel}`;
+    els.signalTiming.dataset.state = 'ok';
+  }
+}
+
+// Practice mode & prompt rendering
+function setMode(modeId, customPrompt = null) {
+  state.mode = modeId;
+  for (const btn of els.modePills.querySelectorAll('.mode-pill')) {
+    btn.classList.toggle('active', btn.dataset.mode === modeId);
+  }
+
+  const mode = PRACTICE_MODES[modeId];
+  els.modeDescription.textContent = customPrompt
+    ? 'Custom drill generated from your weakest keys.'
+    : mode.description;
+
+  state.cursor = 0;
+  state.results = [];
+  state.startTime = null;
+  state.totalTyped = 0;
+  state.correctKeys = 0;
+  state.fingerEvaluated = 0;
+  state.fingerCorrect = 0;
+
+  if (modeId === 'sandbox') {
+    state.targetText = '';
+  } else if (modeId === 'anchor') {
+    state.targetText = getCurrentAnchorDrill().prompt;
+  } else if (customPrompt) {
+    state.targetText = customPrompt;
+  } else {
+    state.targetText = mode.prompts[state.promptIdx % mode.prompts.length];
+  }
+
+  updateAnchorStatusBadge();
+  renderPrompt();
+  highlightTargetKey();
+  updateMetrics();
+}
+
+function renderPrompt() {
+  if (state.mode === 'sandbox') {
+    if (state.results.length === 0) {
+      els.promptText.innerHTML = '<span class="muted">Type any letters, numbers, or Space…</span>';
+      return;
+    }
+    const tail = state.results.slice(-48);
+    els.promptText.innerHTML = tail
+      .map((item) => {
+        const display = item.char === ' ' ? '·' : escapeHtml(item.char);
+        const cls = item.cls || 'unknown';
+        return `<span class="ch ${cls}">${display}</span>`;
+      })
+      .join('');
+    return;
+  }
+
+  const chars = state.targetText.split('');
+  els.promptText.innerHTML = chars
+    .map((ch, idx) => {
+      const display = ch === ' ' ? '·' : escapeHtml(ch);
+      if (idx < state.cursor) {
+        const res = state.results[idx] || 'unknown';
+        return `<span class="ch ${res}">${display}</span>`;
+      }
+      if (idx === state.cursor) {
+        return `<span class="ch current">${display}</span>`;
+      }
+      return `<span class="ch">${display}</span>`;
+    })
+    .join('');
+}
+
+function escapeHtml(str) {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function updateMetrics() {
+  if (state.startTime && state.correctKeys > 0) {
+    const minutes = Math.max((performance.now() - state.startTime) / 60000, 1 / 60);
+    const wpm = Math.round(state.correctKeys / 5 / minutes);
+    els.metricWpm.textContent = String(wpm);
+  } else {
+    els.metricWpm.textContent = '0';
+  }
+
+  els.metricKeyAcc.textContent =
+    state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
+
+  els.metricFingerAcc.textContent =
+    state.fingerEvaluated > 0
+      ? `${Math.round((state.fingerCorrect / state.fingerEvaluated) * 100)}%`
+      : '—';
+
+  const baselineMs = timing.getBaselineMs();
+  els.metricDelay.textContent = baselineMs !== null ? `${baselineMs}ms` : '—';
+}
+
+// Bad-habit tracker
+function recordWrongFinger(code, reasonLabel) {
+  let entry = state.habitStats.get(code);
+  if (!entry) {
+    entry = { wrongCount: 0, wrongFingers: new Map() };
+    state.habitStats.set(code, entry);
+  }
+  entry.wrongCount += 1;
+  entry.wrongFingers.set(
+    reasonLabel,
+    (entry.wrongFingers.get(reasonLabel) || 0) + 1
+  );
+  renderHabits();
+}
+
+function renderHabits() {
+  const fingerEntries = Array.from(state.habitStats.entries())
+    .sort((a, b) => b[1].wrongCount - a[1].wrongCount)
+    .slice(0, 6);
+
+  els.drillWeakBtn.disabled = fingerEntries.length === 0;
+
+  if (state.activeHabitsTab === 'delays') {
+    const delays = timing.getSuspiciousDelays(6);
+    if (delays.length === 0) {
+      els.habitsList.innerHTML =
+        '<li class="habits-empty">No slow reaches or overlaps detected yet. Type at least 5+ keys to calibrate your personal delay baseline.</li>';
+      return;
+    }
+
+    els.habitsList.innerHTML = delays
+      .map((stat) => {
+        const prev = KEYS[stat.prevCode];
+        const curr = KEYS[stat.currCode];
+        const tag =
+          stat.overlaps > 0
+            ? `${stat.overlaps}× overlap`
+            : stat.suspectedHops > 0
+              ? `${stat.suspectedHops}× hop alert`
+              : `${stat.ratio}× avg`;
+        return `
+          <li class="habit-item">
+            <div>
+              <span class="habit-key-badge">${escapeHtml(prev.label === 'Space' ? '␣' : prev.label)}→${escapeHtml(curr.label === 'Space' ? '␣' : curr.label)}</span>
+              Avg <strong>${stat.avgIki}ms</strong> <span class="muted">(baseline ${stat.baseline}ms · ${stat.count}×)</span>
+            </div>
+            <span class="habit-count">${tag}</span>
+          </li>
+        `;
+      })
+      .join('');
+    return;
+  }
+
+  if (fingerEntries.length === 0) {
+    els.habitsList.innerHTML =
+      '<li class="habits-empty">No wrong-finger detections yet. Start typing with the camera or keyboard timing!</li>';
+    return;
+  }
+
+  els.habitsList.innerHTML = fingerEntries
+    .map(([code, stat]) => {
+      const key = KEYS[code];
+      const topWrong = Array.from(stat.wrongFingers.entries()).sort((a, b) => b[1] - a[1])[0];
+      const wrongLabel = FINGERS[topWrong[0]]?.label || topWrong[0];
+      const expectedLabel = key.expectedFingers.map((id) => FINGERS[id].label).join(' / ');
+      return `
+        <li class="habit-item">
+          <div>
+            <span class="habit-key-badge">${escapeHtml(key.label === 'Space' ? '␣' : key.label)}</span>
+            Used <strong>${escapeHtml(wrongLabel)}</strong> instead of <strong>${escapeHtml(expectedLabel)}</strong>
+          </div>
+          <span class="habit-count">${stat.wrongCount}×</span>
+        </li>
+      `;
+    })
+    .join('');
+}
+
+function buildWeakKeyDrill() {
+  const topKeys = Array.from(state.habitStats.entries())
+    .sort((a, b) => b[1].wrongCount - a[1].wrongCount)
+    .slice(0, 5)
+    .map(([code]) => KEYS[code].char)
+    .filter((ch) => ch !== ' ');
+
+  if (topKeys.length === 0) return;
+
+  const chunks = [];
+  for (let i = 0; i < 8; i++) {
+    let chunk = '';
+    for (let j = 0; j < 4; j++) {
+      chunk += topKeys[(i * 3 + j) % topKeys.length];
+    }
+    chunks.push(chunk);
+  }
+  setMode('habits', chunks.join(' '));
+}
+
+// Shift-hand check (pure keyboard rule)
+function checkShiftHand(keyInfo) {
+  if (!keyInfo || keyInfo.hand === 'Either') return null;
+  if (state.activeShifts.size !== 1) return null;
+  const heldShift = Array.from(state.activeShifts)[0];
+  const expectedShift = keyInfo.hand === 'Left' ? 'ShiftRight' : 'ShiftLeft';
+  if (heldShift !== expectedShift) {
+    return `Shift rule: used ${heldShift} for ${keyInfo.hand.toLowerCase()}-hand key "${keyInfo.label}" (use ${expectedShift}).`;
+  }
+  return null;
+}
+
+// Keystroke handler
+function handleKeyDown(ev) {
+  if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
+    state.activeShifts.add(ev.code);
+    return;
+  }
+
+  // Close modal or cancel calibration with Escape
+  if (ev.key === 'Escape') {
+    if (!els.ipadModal.hidden) {
+      closeModal();
+      return;
+    }
+    if (state.calibMode) {
+      cancelCalibrationWizard();
+      return;
+    }
+  }
+
+  // Ignore shortcuts or when modal/form control is focused
+  if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
+  if (!els.ipadModal.hidden) return;
+  const tag = ev.target?.tagName;
+  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+  if (ev.code === 'Space' || ev.code === 'Slash') {
+    ev.preventDefault();
+  }
+
+  // Guided Auto-Fit Hands (Home Row ASDF JKL; + Space)
+  if (state.calibMode === 'home-row') {
+    if (ev.code === 'Space') {
+      const res = fitCornersFromHomeRow(tracker.lastHands, els.canvas.width, els.canvas.height);
+      if (!res) {
+        updateCalibrationBanner(
+          'No hands detected — keep both hands visible on ASDF JKL; and press Space again'
+        );
+        return;
+      }
+      if (res.shouldSwapHands) {
+        state.settings.swapHands = !state.settings.swapHands;
+        els.toggleSwapHands.checked = state.settings.swapHands;
+        tracker.setOrientation({ swapHands: state.settings.swapHands });
+        saveSettings();
+      }
+      state.corners = res.corners;
+      recomputeHomographies();
+      saveCorners();
+      cancelCalibrationWizard(
+        `Auto-fitted from ${res.handCount} ${res.handCount === 1 ? 'hand' : 'hands'}!`
+      );
+    }
+    return;
+  }
+
+  // Guided Tap-4-Keys calibration intercepts anchor presses
+  if (state.calibMode === 'tap') {
+    const anchor = CALIBRATION_ANCHORS[state.calibStep];
+    if (anchor && ev.code === anchor.code) {
+      const tip = tracker.getCalibrationFingertip(anchor.code);
+      if (tip) {
+        commitCalibrationStep({ x: tip.x, y: tip.y });
+      } else {
+        updateCalibrationBanner(
+          `No hand detected — keep your hand visible over ${anchor.label} and press ${anchor.label} again`
+        );
+      }
+    }
+    return;
+  }
+
+  if (ev.key === 'Backspace' && state.mode === 'sandbox') {
+    state.results.pop();
+    renderPrompt();
+    return;
+  }
+
+  const keyInfo = KEYS[ev.code];
+  if (!keyInfo) return;
+
+  // In Anchor Drill mode, ignore the anchor key itself so holding it doesn't count as a typo
+  if (state.mode === 'anchor') {
+    const drill = getCurrentAnchorDrill();
+    if (ev.code === drill.anchorCode) {
+      timing.activeDown.set(ev.code, { downTs: performance.now(), keyInfo });
+      updateAnchorStatusBadge();
+      return;
+    }
+  }
+
+  if (!state.startTime) {
+    state.startTime = performance.now();
+  }
+
+  const now = performance.now();
+  const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts);
+  const cameraPred = tracker.isRunning
+    ? tracker.predictFingerForKey(ev.code)
+    : { status: 'unknown', reason: 'Camera off' };
+
+  // Anchor enforcement check
+  let anchorLiftedMsg = null;
+  if (state.mode === 'anchor' && ev.code !== 'Space') {
+    const drill = getCurrentAnchorDrill();
+    if (!timing.isKeyHeld(drill.anchorCode)) {
+      anchorLiftedMsg = `Lifted anchor ${drill.anchorLabel} — keep ${drill.anchorLabel} held with ${drill.anchorFinger}!`;
+    }
+  }
+
+  const fused = fusePredictions(cameraPred, timingPred, keyInfo);
+  if (anchorLiftedMsg) {
+    fused.status = 'wrong';
+    fused.source = cameraPred.status === 'wrong' ? 'both' : 'timing';
+    fused.headline = anchorLiftedMsg;
+    fused.badge = 'Anchor lifted';
+  }
+
+  updateSignalChips(cameraPred, timingPred);
+
+  // Spawn ring on calibrated camera overlay
+  if (tracker.isRunning) {
+    state.hitRings.push({
+      kx: keyInfo.kx,
+      ky: keyInfo.ky,
+      code: ev.code,
+      status:
+        fused.status === 'wrong'
+          ? 'wrong'
+          : fused.status === 'correct'
+            ? 'correct'
+            : cameraPred.status,
+      createdAt: now,
+    });
+  }
+
+  if (fused.status === 'correct') {
+    state.fingerEvaluated += 1;
+    state.fingerCorrect += 1;
+  } else if (fused.status === 'wrong') {
+    state.fingerEvaluated += 1;
+    const reason =
+      cameraPred.status === 'wrong'
+        ? cameraPred.predictedFinger
+        : anchorLiftedMsg
+          ? 'Lifted anchor'
+          : timingPred?.kind === 'overlap'
+            ? 'Overlap (2 fingers)'
+            : timingPred?.kind === 'shift'
+              ? 'Wrong Shift hand'
+              : 'Timing violation';
+    recordWrongFinger(ev.code, reason);
+  } else if (state.activeHabitsTab === 'delays') {
+    renderHabits();
+  }
+
+  const keyChar = keyInfo.char;
+  let bannerStatus = 'idle';
+  let bannerTitle = fused.headline;
+  let bannerMeta = fused.detail;
+  let bannerBadge = fused.badge;
+  let promptClass = 'unknown';
+
+  const applyFusedStyle = () => {
+    if (fused.status === 'correct') {
+      bannerStatus = 'correct';
+      promptClass = 'ok';
+      flashKey(ev.code, 'flash-ok');
+    } else if (fused.status === 'wrong' || fused.status === 'suspicious') {
+      bannerStatus = 'wrong';
+      promptClass = 'warn';
+      flashKey(ev.code, 'flash-wrong');
+    } else {
+      bannerStatus = 'idle';
+      promptClass = 'unknown';
+      flashKey(ev.code, 'flash-ok');
+    }
+  };
+
+  if (state.mode === 'sandbox') {
+    state.totalTyped += 1;
+    state.correctKeys += 1;
+    applyFusedStyle();
+    state.results.push({ char: keyChar, cls: promptClass });
+  } else {
+    const expectedChar = state.targetText[state.cursor]?.toLowerCase();
+    const isRightKey = keyChar === expectedChar;
+    state.totalTyped += 1;
+
+    if (isRightKey) {
+      state.correctKeys += 1;
+      applyFusedStyle();
+      state.results[state.cursor] = promptClass;
+      state.cursor += 1;
+    } else {
+      bannerStatus = 'key-error';
+      bannerTitle = `Wrong key: pressed "${keyInfo.label}", expected "${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()}"`;
+      bannerMeta =
+        cameraPred.status !== 'unknown'
+          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf).`
+          : timingPred?.message || 'Keep eyes on the target key indicator.';
+      bannerBadge = 'Key miss';
+      flashKey(ev.code, 'flash-err');
+      state.results[state.cursor] = 'err';
+      state.cursor += 1;
+    }
+
+    if (state.cursor >= state.targetText.length) {
+      state.promptIdx += 1;
+      setTimeout(() => {
+        if (state.mode !== 'sandbox' && state.cursor >= state.targetText.length) {
+          setMode(state.mode);
+        }
+      }, 500);
+    }
+  }
+
+  els.feedbackBanner.dataset.status = bannerStatus;
+  els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
+  els.feedbackTitle.textContent = bannerTitle;
+  els.feedbackMeta.textContent = bannerMeta;
+  els.feedbackConfidence.textContent = bannerBadge;
+
+  renderPrompt();
+  highlightTargetKey();
+  updateMetrics();
+}
+
+function handleKeyUp(ev) {
+  if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
+    state.activeShifts.delete(ev.code);
+    return;
+  }
+  timing.recordKeyUp(ev.code, performance.now());
+  if (state.mode === 'anchor') {
+    updateAnchorStatusBadge();
+  }
+}
+
+// Modal helpers
+function openModal() {
+  els.ipadModal.hidden = false;
+}
+
+function closeModal() {
+  els.ipadModal.hidden = true;
+}
+
+function syncViewControls() {
+  els.rotateBtn.textContent = `Rotate: ${state.settings.rotation}°`;
+  els.zoomSlider.value = String(state.settings.zoom);
+  els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
+}
+
+// Boot
+function init() {
+  // Apply saved settings
+  els.toggleMirror.checked = state.settings.mirrorX;
+  els.toggleSwapHands.checked = state.settings.swapHands;
+  els.toggleShowGrid.checked = state.settings.showGrid;
+  syncViewControls();
+  tracker.setOrientation({
+    mirrorX: state.settings.mirrorX,
+    rotation: state.settings.rotation,
+    zoom: state.settings.zoom,
+    panX: state.settings.panX,
+    panY: state.settings.panY,
+    swapHands: state.settings.swapHands,
+  });
+
+  recomputeHomographies();
+  buildKeyboardUI();
+  setupCanvasInteractions();
+  setMode('habits');
+  renderHabits();
+  populateCameraList(state.settings.deviceId);
+
+  // Wire controls
+  els.toggleCameraBtn.addEventListener('click', handleToggleCamera);
+  els.refreshCamerasBtn.addEventListener('click', () => {
+    els.refreshCamerasBtn.blur();
+    populateCameraList();
+  });
+  els.cameraSelect.addEventListener('change', handleCameraSwitch);
+
+  els.rotateBtn.addEventListener('click', () => {
+    state.settings.rotation = (state.settings.rotation + 90) % 360;
+    tracker.setOrientation({ rotation: state.settings.rotation });
+    syncViewControls();
+    saveSettings();
+    els.rotateBtn.blur();
+  });
+  els.toggleMirror.addEventListener('change', () => {
+    state.settings.mirrorX = els.toggleMirror.checked;
+    tracker.setOrientation({ mirrorX: state.settings.mirrorX });
+    saveSettings();
+    els.toggleMirror.blur();
+  });
+  els.toggleSwapHands.addEventListener('change', () => {
+    state.settings.swapHands = els.toggleSwapHands.checked;
+    tracker.setOrientation({ swapHands: state.settings.swapHands });
+    saveSettings();
+    els.toggleSwapHands.blur();
+  });
+  els.toggleShowGrid.addEventListener('change', () => {
+    state.settings.showGrid = els.toggleShowGrid.checked;
+    saveSettings();
+    els.toggleShowGrid.blur();
+  });
+  els.zoomSlider.addEventListener('input', () => {
+    state.settings.zoom = Number(els.zoomSlider.value);
+    els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
+    tracker.setOrientation({ zoom: state.settings.zoom });
+  });
+  els.zoomSlider.addEventListener('change', () => {
+    saveSettings();
+    els.zoomSlider.blur();
+  });
+  els.resetViewBtn.addEventListener('click', () => {
+    state.settings.rotation = 0;
+    state.settings.zoom = 1.0;
+    state.settings.panX = 0;
+    state.settings.panY = 0;
+    tracker.setOrientation({ rotation: 0, zoom: 1.0, panX: 0, panY: 0 });
+    syncViewControls();
+    saveSettings();
+    els.resetViewBtn.blur();
+  });
+
+  els.autoFitHandsBtn.addEventListener('click', () => {
+    els.autoFitHandsBtn.blur();
+    if (state.calibMode === 'home-row') {
+      cancelCalibrationWizard();
+    } else {
+      startCalibrationWizard('home-row');
+    }
+  });
+  els.twoClickCalibBtn.addEventListener('click', () => {
+    els.twoClickCalibBtn.blur();
+    if (state.calibMode === 'two-click') {
+      cancelCalibrationWizard();
+    } else {
+      startCalibrationWizard('two-click');
+    }
+  });
+  els.tapCalibBtn.addEventListener('click', () => {
+    els.tapCalibBtn.blur();
+    if (state.calibMode === 'tap') {
+      cancelCalibrationWizard();
+    } else {
+      startCalibrationWizard('tap');
+    }
+  });
+  els.clickCalibBtn.addEventListener('click', () => {
+    els.clickCalibBtn.blur();
+    if (state.calibMode === 'click') {
+      cancelCalibrationWizard();
+    } else {
+      startCalibrationWizard('click');
+    }
+  });
+  els.cancelCalibBtn.addEventListener('click', () => {
+    els.cancelCalibBtn.blur();
+    cancelCalibrationWizard();
+  });
+  els.resetCornersBtn.addEventListener('click', () => {
+    state.corners = DEFAULT_CORNERS.map((p) => ({ ...p }));
+    recomputeHomographies();
+    saveCorners();
+    els.resetCornersBtn.blur();
+  });
+
+  const applyFineTune = (btn, opts) => {
+    btn.addEventListener('click', () => {
+      state.corners = transformCorners(state.corners, els.canvas.width, els.canvas.height, opts);
+      recomputeHomographies();
+      saveCorners();
+      btn.blur();
+    });
+  };
+  applyFineTune(els.tuneWDown, { scaleX: 0.97 });
+  applyFineTune(els.tuneWUp, { scaleX: 1.03 });
+  applyFineTune(els.tuneHDown, { scaleY: 0.97 });
+  applyFineTune(els.tuneHUp, { scaleY: 1.03 });
+  applyFineTune(els.tuneTiltCCW, { rotateDeg: -1 });
+  applyFineTune(els.tuneTiltCW, { rotateDeg: 1 });
+
+  els.modePills.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.mode-pill');
+    if (!btn) return;
+    btn.blur();
+    setMode(btn.dataset.mode);
+  });
+
+  els.restartBtn.addEventListener('click', () => {
+    els.restartBtn.blur();
+    timing.reset();
+    setMode(state.mode);
+    renderHabits();
+  });
+
+  els.nextAnchorDrillBtn.addEventListener('click', () => {
+    els.nextAnchorDrillBtn.blur();
+    state.anchorDrillIdx = (state.anchorDrillIdx + 1) % ANCHOR_DRILLS.length;
+    setMode('anchor');
+  });
+
+  els.habitsTabs.addEventListener('click', (ev) => {
+    const tab = ev.target.closest('.habit-tab');
+    if (!tab) return;
+    tab.blur();
+    state.activeHabitsTab = tab.dataset.tab;
+    for (const el of els.habitsTabs.querySelectorAll('.habit-tab')) {
+      el.classList.toggle('active', el.dataset.tab === state.activeHabitsTab);
+    }
+    renderHabits();
+  });
+
+  els.clearHabitsBtn.addEventListener('click', () => {
+    state.habitStats.clear();
+    timing.reset();
+    renderHabits();
+    updateMetrics();
+    els.clearHabitsBtn.blur();
+  });
+
+  els.drillWeakBtn.addEventListener('click', () => {
+    els.drillWeakBtn.blur();
+    buildWeakKeyDrill();
+  });
+
+  els.openIpadModalBtn.addEventListener('click', () => {
+    els.openIpadModalBtn.blur();
+    openModal();
+  });
+  els.openIpadModalBtn2.addEventListener('click', () => {
+    els.openIpadModalBtn2.blur();
+    openModal();
+  });
+  els.closeIpadModalBtn.addEventListener('click', closeModal);
+  els.closeIpadModalBtn2.addEventListener('click', closeModal);
+  els.ipadModal.addEventListener('click', (ev) => {
+    if (ev.target === els.ipadModal) closeModal();
+  });
+
+  window.addEventListener('keydown', handleKeyDown);
+  window.addEventListener('keyup', handleKeyUp);
+  window.addEventListener('blur', () => {
+    state.activeShifts.clear();
+    timing.clearActive();
+    if (state.mode === 'anchor') updateAnchorStatusBadge();
+  });
+
+  renderLoop();
+}
+
+init();

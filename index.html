@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FingerSense — Camera Finger-Layout Typing Trainer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot" aria-hidden="true"></div>
+        <div>
+          <h1>FingerSense</h1>
+          <p class="subtitle">Webcam hand-tracking trainer for fixing finger layout habits</p>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card">
+          <span class="metric-label">WPM</span>
+          <span class="metric-value" id="metricWpm">0</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Key Acc</span>
+          <span class="metric-value" id="metricKeyAcc">—</span>
+        </div>
+        <div class="metric-card metric-accent">
+          <span class="metric-label">Finger Acc</span>
+          <span class="metric-value" id="metricFingerAcc">—</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Avg Delay</span>
+          <span class="metric-value" id="metricDelay">—</span>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-secondary" id="openIpadModalBtn">
+        iPad Camera Setup
+      </button>
+    </header>
+
+    <main class="workspace">
+      <!-- Left Column: Camera & Calibration -->
+      <section class="panel camera-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Camera &amp; Key Calibration</h2>
+            <p class="panel-hint">Moved your stand? Click <strong>Auto-Fit Hands</strong>, rest on <strong>A S D F · J K L ;</strong>, and press <strong>Space</strong> — zero manual sizing needed!</p>
+          </div>
+          <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
+        </div>
+
+        <div class="controls-bar">
+          <div class="camera-select-group">
+            <select id="cameraSelect" aria-label="Select camera">
+              <option value="">Default camera</option>
+            </select>
+            <button type="button" class="btn btn-icon" id="refreshCamerasBtn" title="Refresh camera list" aria-label="Refresh camera list">
+              ↻
+            </button>
+          </div>
+          <button type="button" class="btn btn-primary" id="toggleCameraBtn">
+            Start Camera
+          </button>
+        </div>
+
+        <div class="toggles-bar">
+          <button type="button" class="btn btn-ghost btn-sm" id="rotateBtn" title="Rotate camera 90° clockwise">
+            Rotate: 0°
+          </button>
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggleMirror" />
+            <span>Mirror H</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggleSwapHands" />
+            <span>Swap L/R</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggleShowGrid" checked />
+            <span>Show Grid</span>
+          </label>
+          <label class="zoom-control" title="Zoom camera feed">
+            <span>Zoom</span>
+            <input type="range" id="zoomSlider" min="1" max="3" step="0.05" value="1" />
+            <span id="zoomValue">1.0×</span>
+          </label>
+          <button type="button" class="btn btn-ghost btn-sm" id="resetViewBtn">
+            Reset View
+          </button>
+        </div>
+
+        <div class="calib-toolbar">
+          <button type="button" class="btn btn-primary btn-sm" id="autoFitHandsBtn">
+            Auto-Fit Hands (ASDF JKL;)
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="twoClickCalibBtn">
+            2-Click Fit (Q → P)
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="tapCalibBtn">
+            Tap 4 Keys (Auto)
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="clickCalibBtn">
+            Click 4 Corners
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="resetCornersBtn">
+            Reset Grid
+          </button>
+        </div>
+
+        <div class="tune-bar" aria-label="Fine-tune grid size and tilt">
+          <div class="tune-group">
+            <span class="tune-label">Width</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneWDown" title="Narrow grid 3%">W−</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneWUp" title="Widen grid 3%">W+</button>
+          </div>
+          <div class="tune-group">
+            <span class="tune-label">Height</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneHDown" title="Shorten grid 3%">H−</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneHUp" title="Taller grid 3%">H+</button>
+          </div>
+          <div class="tune-group">
+            <span class="tune-label">Tilt</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneTiltCCW" title="Rotate grid counter-clockwise 1°">↺</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="tuneTiltCW" title="Rotate grid clockwise 1°">↻</button>
+          </div>
+        </div>
+
+        <div class="canvas-stage">
+          <canvas id="cameraCanvas" width="960" height="540"></canvas>
+          <div class="calib-banner" id="calibBanner" hidden>
+            <span id="calibBannerText">Step 1/4: Put your finger on Q and press Q (Esc to cancel)</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="cancelCalibBtn">Cancel</button>
+          </div>
+          <div class="canvas-overlay-hint" id="cameraPlaceholder">
+            <div class="placeholder-icon">◎</div>
+            <p><strong>Point your webcam or iPad at your keyboard</strong></p>
+            <p class="muted">Click <em>Start Camera</em> above. After connecting, align the 4 corner pins (Q, P, /, Z) with your physical keycaps.</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="openIpadModalBtn2">How to use iPad as camera</button>
+          </div>
+        </div>
+
+        <div class="calibration-footer">
+          <span id="handsReadout">Hands detected: 0</span>
+          <span id="delegateReadout">Model: not loaded</span>
+        </div>
+      </section>
+
+      <!-- Right Column: Typing Trainer & Habit Diagnostics -->
+      <section class="panel trainer-panel">
+        <div class="mode-bar">
+          <div class="mode-pills" id="modePills" role="tablist" aria-label="Practice modes">
+            <button type="button" class="mode-pill active" data-mode="habits">Bad-Habit Keys</button>
+            <button type="button" class="mode-pill" data-mode="anchor">Anchor Drills</button>
+            <button type="button" class="mode-pill" data-mode="homerow">Home Row</button>
+            <button type="button" class="mode-pill" data-mode="words">Common Words</button>
+            <button type="button" class="mode-pill" data-mode="sandbox">Free Typing</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="restartBtn">Restart</button>
+        </div>
+
+        <!-- Live Last-Keystroke Prediction Banner -->
+        <div class="feedback-banner" id="feedbackBanner" data-status="idle">
+          <div class="feedback-key" id="feedbackKey">—</div>
+          <div class="feedback-details">
+            <div class="feedback-title" id="feedbackTitle">Start typing to see live finger prediction</div>
+            <div class="feedback-meta" id="feedbackMeta">
+              Combines webcam hand tracking + keystroke delay/overlap analysis automatically.
+            </div>
+            <div class="signal-pills">
+              <span class="signal-chip" id="signalCamera" data-state="idle">Camera: Off</span>
+              <span class="signal-chip" id="signalTiming" data-state="idle">Timing: Ready</span>
+            </div>
+          </div>
+          <div class="feedback-badge" id="feedbackConfidence">Ready</div>
+        </div>
+
+        <!-- Typing Prompt / Live Tape -->
+        <div class="prompt-card" id="promptCard" tabindex="0">
+          <div class="prompt-header">
+            <span id="modeDescription">Targets commonly cheated keys: b, t, y, c, p, q, z, n, g, v.</span>
+            <span class="legend-inline">
+              <span class="dot-legend"><i class="leg-ok"></i>Right finger</span>
+              <span class="dot-legend"><i class="leg-warn"></i>Wrong finger</span>
+              <span class="dot-legend"><i class="leg-err"></i>Wrong key</span>
+            </span>
+          </div>
+          <div class="anchor-bar" id="anchorBar" hidden>
+            <span id="anchorInstruction">Hold <strong>L</strong> with your Right Ring finger, then tap Right Pinky keys</span>
+            <div class="anchor-controls">
+              <span class="anchor-badge" id="anchorStatusBadge" data-held="false">Hold L</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="nextAnchorDrillBtn">Next Drill</button>
+            </div>
+          </div>
+          <div class="prompt-text" id="promptText"></div>
+        </div>
+
+        <!-- On-Screen Color-Coded Keyboard -->
+        <div class="keyboard-card">
+          <div class="finger-legend" id="fingerLegend"></div>
+          <div class="onscreen-keyboard" id="onscreenKeyboard"></div>
+        </div>
+
+        <!-- Bad-Habit Tracker -->
+        <div class="habits-card">
+          <div class="habits-header">
+            <div>
+              <h3>Bad-Habit Tracker</h3>
+              <p class="muted">Combined camera detections &amp; keystroke timing anomalies</p>
+            </div>
+            <div class="habits-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="clearHabitsBtn">Clear</button>
+              <button type="button" class="btn btn-primary btn-sm" id="drillWeakBtn" disabled>Drill Weak Keys</button>
+            </div>
+          </div>
+          <div class="habits-tabs" id="habitsTabs" role="tablist">
+            <button type="button" class="habit-tab active" data-tab="fingers">Wrong Fingers</button>
+            <button type="button" class="habit-tab" data-tab="delays">Slow Delays (Timing)</button>
+          </div>
+          <ul class="habits-list" id="habitsList">
+            <li class="habits-empty">No wrong-finger detections yet. Start typing with the camera or keyboard timing!</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- iPad Camera Setup Modal -->
+  <div class="modal-backdrop" id="ipadModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ipadModalTitle">
+      <div class="modal-header">
+        <h2 id="ipadModalTitle">Using Your iPad as a Webcam on Windows</h2>
+        <button type="button" class="btn btn-icon" id="closeIpadModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>
+          Your browser can use an iPad camera directly once Windows sees the iPad as a webcam device.
+          Because modern browsers block camera access on plain LAN <code>http://</code> pages, connecting
+          your iPad as a virtual webcam to Windows is the easiest and lowest-latency setup:
+        </p>
+
+        <ol class="setup-steps">
+          <li>
+            <strong>Install a virtual webcam app</strong> on both your iPad and Windows PC:
+            <ul>
+              <li><strong>Iriun Webcam</strong> (free, USB or Wi-Fi, very easy)</li>
+              <li><strong>Camo</strong> (great image quality &amp; manual focus over USB or Wi-Fi)</li>
+              <li><strong>EpocCam</strong> (by Elgato, USB or Wi-Fi)</li>
+            </ul>
+          </li>
+          <li>
+            <strong>Connect iPad &rarr; PC</strong> (USB cable gives lower latency and less motion blur than Wi-Fi).
+          </li>
+          <li>
+            <strong>Select it in FingerSense:</strong> Click <em>↻ Refresh</em> next to the camera dropdown, pick <em>Iriun Webcam</em> / <em>Camo</em>, and click <em>Start Camera</em>.
+          </li>
+          <li>
+            <strong>Position the iPad:</strong> Mount it slightly <strong>above and behind</strong> your keyboard (or angled down from the side) so all 10 fingertips and the full <code>Q–P / Z–/</code> area stay visible.
+          </li>
+          <li>
+            <strong>Fix orientation if needed:</strong> If the feed is upside down, turn on <strong>Rotate 180°</strong>. If hands look flipped, toggle <strong>Mirror H</strong> and/or <strong>Swap L/R</strong> until the colored dots match your real fingers.
+          </li>
+        </ol>
+
+        <div class="modal-tip">
+          <strong>Tip for accuracy:</strong> Type slowly (20–45 WPM) with bright even desk lighting when retraining habits so the 30–60 fps camera captures every finger clearly.
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" id="closeIpadModalBtn2">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
