@@ -123,6 +123,7 @@ const els = {
   articleMeta: document.getElementById('articleMeta'),
   imePanel: document.getElementById('imePanel'),
   imeInput: document.getElementById('imeInput'),
+  cangjieFrame: document.getElementById('cangjieFrame'),
   imeStatusBadge: document.getElementById('imeStatusBadge'),
   clearImeBtn: document.getElementById('clearImeBtn'),
   imeSessionSummary: document.getElementById('imeSessionSummary'),
@@ -1709,6 +1710,12 @@ function setMode(modeId, customPrompt = null) {
   state.cameraMatches = 0;
   state.fingerEvaluated = 0;
   state.fingerCorrect = 0;
+  state.imeComposing = false;
+  if (els.imeStatusBadge) {
+    els.imeStatusBadge.dataset.composing = 'false';
+    els.imeStatusBadge.textContent = 'IME Ready';
+  }
+  document.getElementById('metricSpeedLabel').textContent = modeId === 'ime' ? 'Keys / min' : 'WPM';
 
   if (modeId === 'sandbox' || modeId === 'ime') {
     state.targetText = '';
@@ -1733,7 +1740,10 @@ function setMode(modeId, customPrompt = null) {
   if (modeId === 'articles') renderArticleMeta();
   if (modeId === 'ime') {
     updateImeSummary();
-    if (els.imeInput?.focus) els.imeInput.focus();
+    // Load on first use. Do not steal focus from the V2 preparation field.
+    if (els.cangjieFrame?.getAttribute && !els.cangjieFrame.getAttribute('src')) {
+      els.cangjieFrame.src = './training-v2/index.html?embedded=1';
+    }
   }
 
   updateAnchorStatusBadge();
@@ -1788,14 +1798,14 @@ function escapeHtml(str) {
 function updateMetrics() {
   if (state.startTime && state.correctKeys > 0) {
     const minutes = Math.max((performance.now() - state.startTime) / 60000, 1 / 60);
-    const wpm = Math.round(state.correctKeys / 5 / minutes);
+    const wpm = Math.round(state.correctKeys / (state.mode === 'ime' ? 1 : 5) / minutes);
     els.metricWpm.textContent = String(wpm);
   } else {
     els.metricWpm.textContent = '0';
   }
 
   els.metricKeyAcc.textContent =
-    state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
+    state.mode !== 'ime' && state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
 
   document.getElementById('coverage').textContent = state.cameraAttempts
     ? 'Camera identified a finger on ' + state.cameraMatches + ' of ' + state.cameraAttempts +
@@ -1998,11 +2008,38 @@ function pressTime(ev) {
 }
 
 // Keystroke handler
+function isChinesePracticeTarget(target) {
+  if (target === els.imeInput) return true;
+  if (target?.id !== 'entry' || !target.ownerDocument || target.disabled) return false;
+  try { return target.ownerDocument === els.cangjieFrame?.contentDocument; }
+  catch { return false; }
+}
+
+// Same-origin embedding lets physical presses share the camera's clock while
+// V2 retains sole ownership of native IME selection and Chinese correctness.
+function attachCangjieFrame() {
+  let frameDoc;
+  try { frameDoc = els.cangjieFrame?.contentDocument; } catch { return; }
+  if (!frameDoc || frameDoc.fingerSenseAttached) return;
+  frameDoc.fingerSenseAttached = true;
+  const relay = handler => ev => {
+    if (state.mode !== 'ime' || !isChinesePracticeTarget(ev.target)) return;
+    handler({
+      code: ev.code, key: ev.key, keyCode: ev.keyCode, isComposing: ev.isComposing,
+      ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey, repeat: ev.repeat,
+      target: ev.target, timeStamp: performance.now(), preventDefault() {},
+    });
+  };
+  frameDoc.addEventListener('keydown', relay(handleKeyDown));
+  frameDoc.addEventListener('keyup', relay(handleKeyUp));
+}
+
 function handleKeyDown(ev) {
-  // This page scores Latin key drills. IME composition/selection belongs to
-  // the native input method, including Windows events reported as Process/229.
-  // Return before shortcuts, deletion, calibration, or timing can consume it.
-  if (ev.isComposing || ev.keyCode === 229 || ev.key === 'Process') return;
+  const isImeCapture = state.mode === 'ime' && isChinesePracticeTarget(ev.target);
+  // Native composition must not score Latin drills. In the dedicated IME
+  // textarea, observe physical codes without consuming OS candidate controls.
+  if (!isImeCapture && (ev.isComposing || state.imeComposing || ev.keyCode === 229 || ev.key === 'Process')) return;
+  if (state.mode === 'ime' && !isImeCapture) return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     state.activeShifts.add(ev.code);
     return;
@@ -2029,7 +2066,6 @@ function handleKeyDown(ev) {
   if (!els.ipadModal.hidden) return;
   if (els.pasteArticleModal && !els.pasteArticleModal.hidden) return;
 
-  const isImeCapture = state.mode === 'ime' && ev.target === els.imeInput;
   const tag = ev.target?.tagName;
   const inputType = ev.target?.type;
   if (
@@ -2735,6 +2771,11 @@ function init() {
     });
   }
 
+  if (els.cangjieFrame) {
+    els.cangjieFrame.addEventListener('load', attachCangjieFrame);
+    attachCangjieFrame();
+  }
+
   // Chinese / IME composition badge & clear
   if (els.imeInput) {
     els.imeInput.addEventListener('compositionstart', () => {
@@ -2756,8 +2797,7 @@ function init() {
     els.clearImeBtn.addEventListener('click', () => {
       els.imeInput.value = '';
       if (state.mode === 'ime') {
-        state.results = [];
-        renderPrompt();
+        setMode('ime');
       }
       els.imeInput.focus();
     });

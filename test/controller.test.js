@@ -50,12 +50,12 @@ function controller(mode = 'sandbox', prompt = null) {
     setTimeout: (fn, wait) => timers.push({ fn, wait }),
   });
   vm.runInContext(source, context);
-  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, handleKeyDown, resolvePendingEvals, recomputeHomographies })', context);
+  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
   app.setMode(mode, prompt);
   app.state.calibrated = true;
   app.tracker.stream = { active: true };
   return {
-    ...app, timers,
+    ...app, timers, nodes,
     at(value) { now = value; },
     press(code, key = keyboard.KEYS[code]?.char || code) {
       app.handleKeyDown({ code, key, target: { tagName: 'DIV' }, preventDefault() {} });
@@ -88,6 +88,50 @@ test('native IME keys cannot advance, erase, or score a Latin drill', () => {
     app.press('KeyF');
     assert.equal(app.state.cursor, 2);
   }
+});
+
+test('Chinese mode observes Windows Process/229 presses without consuming candidate controls', () => {
+  const app = controller('ime');
+  const target = app.nodes.get('imeInput');
+  target.tagName = 'TEXTAREA';
+  let prevented = false;
+  for (const code of ['KeyN', 'KeyH', 'KeyO', 'KeyK', 'KeyS', 'Space', 'Digit1']) {
+    app.handleKeyDown({ code, key: 'Process', keyCode: 229, isComposing: true,
+      target, preventDefault() { prevented = true; } });
+  }
+  app.handleKeyDown({ code: 'Backspace', key: 'Backspace', target, preventDefault() { prevented = true; } });
+  assert.equal(app.state.totalTyped, 7);
+  assert.equal(app.state.results.length, 7);
+  assert.equal(prevented, false);
+  assert.equal(app.nodes.get('metricKeyAcc').textContent, '—');
+  assert.equal(app.nodes.get('metricSpeedLabel').textContent, 'Keys / min');
+  app.handleKeyDown({ code: 'KeyA', key: 'a', target: { tagName: 'BUTTON' }, preventDefault() {} });
+  assert.equal(app.state.totalTyped, 7);
+  app.setMode('habits', 'f');
+  assert.equal(app.nodes.get('metricSpeedLabel').textContent, 'WPM');
+  assert.equal(app.state.pendingEvals.length, 0);
+});
+
+test('embedded V2 entry relays each physical key once on the parent clock and excludes notes', () => {
+  const app = controller('ime');
+  const events = {};
+  const frameDoc = { addEventListener(type, fn) { events[type] = fn; } };
+  app.nodes.get('cangjieFrame').contentDocument = frameDoc;
+  app.attachCangjieFrame();
+  const listener = events.keydown;
+  app.attachCangjieFrame();
+  assert.equal(events.keydown, listener);
+  const press = target => events.keydown({ code: 'KeyF', key: 'Process', keyCode: 229,
+    isComposing: true, timeStamp: 12, target });
+  press({ id: 'note', ownerDocument: frameDoc });
+  press({ id: 'entry', disabled: true, ownerDocument: frameDoc });
+  assert.equal(app.state.totalTyped, 0);
+  press({ id: 'entry', ownerDocument: frameDoc });
+  assert.equal(app.state.totalTyped, 1);
+  assert.equal(app.state.pendingEvals[0].t0, 1000);
+  app.setMode('habits', 'f');
+  press({ id: 'entry', ownerDocument: frameDoc });
+  assert.equal(app.state.totalTyped, 0);
 });
 
 test('key input is immediate but finger scoring waits 300ms and reads cached frames', () => {

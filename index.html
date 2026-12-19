@@ -19,7 +19,7 @@
 
       <div class="metrics">
         <div class="metric-card">
-          <span class="metric-label">WPM</span>
+          <span class="metric-label" id="metricSpeedLabel">WPM</span>
           <span class="metric-value" id="metricWpm">0</span>
         </div>
         <div class="metric-card">
@@ -244,13 +244,17 @@
           <!-- Chinese / IME Input Capture Panel -->
           <div class="ime-panel" id="imePanel" hidden>
             <div class="ime-header">
-              <span class="muted">Type Chinese (Cangjie / Pinyin / Zhuyin) below — physical QWERTY keys are graded live and saved to your accuracy heatmap (ready for <strong>Improve Training V2 Project</strong>).</span>
+              <span class="muted">中文輸入模式：使用 Windows 倉頡、拼音或注音，照常選字。此處分析實體按鍵指法；Keys / min 係每分鐘按鍵數，唔係中文字速，亦唔判斷中文內容正確率。空白鍵及數字選字鍵亦屬實體按鍵。要做逐字題目、計中文字速及排名，請用 <a href="./training-v2/index.html">倉頡逐字練習 V2</a>。</span>
               <div class="ime-actions">
                 <span class="ime-badge" id="imeStatusBadge" data-composing="false">IME Ready</span>
-                <button type="button" class="btn btn-ghost btn-sm" id="clearImeBtn">Clear Text</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="clearImeBtn">清除自由輸入</button>
               </div>
             </div>
-            <textarea id="imeInput" rows="3" placeholder="Switch to your Chinese IME and type your lesson here…"></textarea>
+            <iframe id="cangjieFrame" title="倉頡逐字練習 V2：中文字速及逐字判定"></iframe>
+            <details class="ime-free-typing">
+              <summary>自由中文輸入（只分析實體按鍵，沒有題目判分）</summary>
+              <textarea id="imeInput" rows="3" placeholder="Switch to your Chinese IME and type your lesson here…"></textarea>
+            </details>
             <div class="ime-session-summary" id="imeSessionSummary">ZH/IME tracked: 0 keys • EN tracked: 0 keys</div>
           </div>
 

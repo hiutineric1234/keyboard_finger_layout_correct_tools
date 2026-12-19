@@ -19,9 +19,13 @@ Open **http://localhost:8765** in Chrome or Edge. If that port is busy, use the 
 
 ### 倉頡逐字練習 V2
 
-Click **倉頡逐字練習 V2** in the header, or open **http://localhost:8765/training-v2/index.html** (use the server's actual port).
+For the combined camera + Cangjie trainer, open **http://localhost:8765/?mode=ime** (use the server's actual port). Select **Chinese / IME** at any time to return to it. The V2 trainer is embedded below the camera controls; start a V2 round, switch to Chinese Cangjie during preparation, then start its timer. Start and calibrate the camera on the parent page for finger analysis.
 
-The complete existing trainer is now included in `training-v2/`: per-character timing, Windows IME final-character validation, skip, CJ3/CJ5 offline lookup, personal notes, history, rankings, completion effects, and JSON backup/import. The header links back to FingerSense. This is a separate practice page; camera finger scoring remains on the FingerSense page and is not applied to Cangjie results.
+The complete existing trainer is included in `training-v2/`: per-character timing, Windows IME final-character validation, skip, CJ3/CJ5 offline lookup, personal notes, history, rankings, completion effects, and JSON backup/import. Its same-origin entry field relays physical keydown/keyup events to the parent camera/timing analyzer. Events use the parent's clock; note fields, prompt editing, disabled entry fields, and other modes are excluded. Candidate previews do not advance V2: only the final matching Chinese character does. Camera verdicts do not change V2 correctness, speed, XP, or rankings.
+
+**Two separate measurements:** V2 shows Chinese characters per minute and selected-character corrections. The parent shows **Keys / min**, physical finger accuracy, and the heatmap. IME **Key Acc** is deliberately **—** because a physical keystroke does not establish Chinese text correctness. Space and digit candidate-selection keys count as physical presses too. Unverified camera samples do not become correct/wrong finger records. The **自由中文輸入** disclosure offers a free text field without V2 answer checking.
+
+The header link or **http://localhost:8765/training-v2/index.html** opens standalone V2 without parent camera analysis. Use the HTTP server for combined mode; `file://` pages may not allow same-origin iframe event access. The physical capture does not alter Windows IME settings or determine whether Windows accepted a code through tolerant input.
 
 To move existing records, export a JSON backup from the old V2 page, then import it under **資料備份與匯入** on the new page. Records are browser-local; file URLs, HTTP origins, browsers, and different ports may have separate storage. Keep the old page until the imported records are confirmed. Backup files contain personal practice records and should not be committed to this repository.
 
@@ -76,7 +80,9 @@ Click **`Auto-Fit Hands (ASDF JKL;)`**, rest your fingers on the home row (`F` &
 - Filter manually by any single key (**`Focus: A`–`Z`**), fetch random summaries via **`+ Wikipedia`** (CC BY-SA 4.0), or paste any custom article via **`+ Paste`**.
 
 ### 3. Chinese / IME Mode & `"Improve Training V2 Project"` Integration
-Switch to the **`Chinese / IME`** tab to type with your native OS Chinese IME (Cangjie, Pinyin, Zhuyin, etc.). Physical `KeyboardEvent.code` keystrokes are graded live with the camera + timing engine and tagged with `sessionType: "zh"` alongside English (`"en"`) stats — **no hardcoded Chinese articles**, ready for your personalized learning tool.
+Switch to **`Chinese / IME`** to use the embedded Cangjie V2 or expand **自由中文輸入** for native OS Chinese input (Cangjie, Pinyin, Zhuyin, etc.). Physical `KeyboardEvent.code` events, including Windows `Process`/229 composition presses, reach the camera/timing analyzer without preventing native candidate selection or Backspace. Latin modes ignore composition events. Verified physical finger verdicts are tagged with `sessionType: "zh"`, separately from English (`"en"`) stats. Free typing does not grade Chinese text.
+
+Regression tests cover native candidate controls, Latin-mode isolation, iframe event forwarding, parent-clock timestamps, exclusion of notes/disabled fields, and V2 final-character/duplicate-event validation. Browser verification confirmed the embedded page loads and forwards a physical press without advancing an uncommitted V2 answer. These checks do not establish accuracy for every physical camera or every Windows IME version; check your own setup with the guided finger test.
 
 **Three integration options for `"Improve Training V2 Project"`:**
 1. **REST API (CORS enabled on localhost):**
