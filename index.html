@@ -98,6 +98,26 @@
           </button>
         </div>
 
+        <div class="video-cache-bar" aria-label="Rolling video cache recorder">
+          <button type="button" class="btn btn-secondary btn-sm" id="toggleVideoCacheBtn">
+            Start 3m Cache
+          </button>
+          <select id="videoCacheMinutes" aria-label="Video cache duration">
+            <option value="1">1 min</option>
+            <option value="2">2 min</option>
+            <option value="3" selected>3 min</option>
+            <option value="5">5 min</option>
+          </select>
+          <label class="toggle-chip" title="Checked: includes key grid, fingertip dots &amp; REC timer for Astra 6.3 inspection; Unchecked: clean raw video">
+            <input type="checkbox" id="videoCacheOverlay" checked />
+            <span>With overlay</span>
+          </label>
+          <button type="button" class="btn btn-primary btn-sm" id="saveVideoClipBtn" disabled>
+            Save Clip
+          </button>
+          <span class="cache-status-pill" id="videoCacheStatus" data-recording="false">Cache off</span>
+        </div>
+
         <div class="calib-toolbar">
           <button type="button" class="btn btn-primary btn-sm" id="autoFitHandsBtn">
             Auto-Fit Hands (ASDF JKL;)
@@ -324,6 +344,25 @@
         <div class="log-line unknown">Ready — type a few words, then click Mark GOOD or Mark BAD (or tell me in chat) so we can analyze real frame timing and distances.</div>
       </div>
     </section>
+  </div>
+
+  <!-- Video Cache Replay & Export Modal -->
+  <div class="modal-backdrop" id="videoClipModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="videoClipModalTitle">
+      <div class="modal-header">
+        <h2 id="videoClipModalTitle">Cached Typing Clip (Astra 6.3 Ready)</h2>
+        <button type="button" class="btn btn-icon" id="closeClipModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <video id="clipPreviewVideo" controls playsinline></video>
+        <p class="muted" id="clipMeta" style="margin-top: 8px; margin-bottom: 0;"></p>
+      </div>
+      <div class="modal-footer" style="gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn btn-secondary" id="downloadClipEventsBtn">Download Astra Keylog (.json)</button>
+        <button type="button" class="btn btn-primary" id="downloadClipVideoBtn">Download Video (.webm)</button>
+        <button type="button" class="btn btn-ghost" id="closeClipModalBtn2">Close</button>
+      </div>
+    </div>
   </div>
 
   <!-- Paste Custom Article Modal -->

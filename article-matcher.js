@@ -22,8 +22,8 @@ export function cleanExternalText(raw, maxChars = 500) {
     .replace(/[\u2013\u2014\u2212]/g, '-')
     .replace(/\u2026/g, '...')
     .replace(/\u00A0/g, ' ')
-    // Keep only printable ASCII letters, digits, common punctuation, and spaces
-    .replace(/[^A-Za-z0-9 .,;:'"!?()-]/g, ' ')
+    // Keep only printable ASCII letters and punctuation (no numbers)
+    .replace(/[^A-Za-z .,;:'"!?()-]/g, ' ')
     // Keep characters cleanly typeable on our trainer layout (letters, digits, space, , . ; /)
     .replace(/["'!?()-]/g, '')
     .replace(/\s+/g, ' ')

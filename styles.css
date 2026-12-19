@@ -818,9 +818,10 @@ code {
   gap: 5px;
 }
 
-.kb-row[data-row='1'] { padding-left: 10px; }
-.kb-row[data-row='2'] { padding-left: 22px; }
-.kb-row[data-row='3'] { padding-left: 36px; }
+.kb-row[data-row='0'] { padding-left: 0; }
+.kb-row[data-row='1'] { padding-left: 16px; }
+.kb-row[data-row='2'] { padding-left: 34px; }
+.kb-row[data-row='3'] { padding-left: 0; }
 
 .kb-key {
   width: 38px;
@@ -1517,3 +1518,49 @@ body.embed-mode .app-shell {
   margin: 12px 0;
 }
 .ime-free-typing summary { cursor: pointer; margin: 12px 0; }
+/* Rolling Video Cache Bar & Replay Modal */
+.video-cache-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.video-cache-bar select {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 0.76rem;
+}
+
+.cache-status-pill {
+  font-size: 0.73rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.75);
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.cache-status-pill[data-recording='true'] {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.75);
+  background: rgba(239, 68, 68, 0.2);
+}
+
+#clipPreviewVideo {
+  width: 100%;
+  max-height: 360px;
+  border-radius: 8px;
+  background: #000000;
+  display: block;
+}

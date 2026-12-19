@@ -124,26 +124,14 @@ function makeKey(code, label, char, kx, ky, fingerOrFingers, hand, width = 1) {
 }
 
 /**
- * Physical ANSI QWERTY coordinates in key-pitch units (1.0 = center-to-center pitch):
+ * Physical ANSI QWERTY coordinates in key-pitch units (1.0 = center-to-center pitch).
+ * English letters/words only (number row excluded so numbers & IME candidates aren't graded).
  * Q = (0, 0), P = (9, 0)
  * A = (0.25, 1), ; = (9.25, 1)
  * Z = (0.75, 2), / = (9.75, 2)
- * 1 = (-0.25, -1), 0 = (8.75, -1)
  * Space = (4.75, 3.1), horizontal span [2.0, 7.5]
  */
 export const KEYS = {
-  // Number row
-  Digit1: makeKey('Digit1', '1', '1', -0.25, -1, 'L-Pinky', 'Left'),
-  Digit2: makeKey('Digit2', '2', '2', 0.75, -1, 'L-Ring', 'Left'),
-  Digit3: makeKey('Digit3', '3', '3', 1.75, -1, 'L-Middle', 'Left'),
-  Digit4: makeKey('Digit4', '4', '4', 2.75, -1, 'L-Index', 'Left'),
-  Digit5: makeKey('Digit5', '5', '5', 3.75, -1, 'L-Index', 'Left'),
-  Digit6: makeKey('Digit6', '6', '6', 4.75, -1, 'R-Index', 'Right'),
-  Digit7: makeKey('Digit7', '7', '7', 5.75, -1, 'R-Index', 'Right'),
-  Digit8: makeKey('Digit8', '8', '8', 6.75, -1, 'R-Middle', 'Right'),
-  Digit9: makeKey('Digit9', '9', '9', 7.75, -1, 'R-Ring', 'Right'),
-  Digit0: makeKey('Digit0', '0', '0', 8.75, -1, 'R-Pinky', 'Right'),
-
   // Top alpha row
   KeyQ: makeKey('KeyQ', 'Q', 'q', 0, 0, 'L-Pinky', 'Left'),
   KeyW: makeKey('KeyW', 'W', 'w', 1, 0, 'L-Ring', 'Left'),
@@ -185,7 +173,6 @@ export const KEYS = {
 };
 
 export const KEY_ROWS = [
-  ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'],
   ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP'],
   ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon'],
   ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB', 'KeyN', 'KeyM', 'Comma', 'Period', 'Slash'],

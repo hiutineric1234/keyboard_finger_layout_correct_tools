@@ -40,7 +40,7 @@ Previous results belong in browser storage or an imported backup, never as sampl
 ### Recognition and the one-second cache
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.
-- **Finger feedback wait** defaults to **300 ms** (adjustable 150–2000 ms). A local memory cache keeps up to four seconds / 300 tracking snapshots. After the wait, each press is scored using snapshots around its original timestamp, not where your fingers rest later. Raw video is not recorded or saved.
+- **Finger feedback wait** defaults to **300 ms** (adjustable 150–2000 ms). A local memory cache keeps up to four seconds / 300 tracking snapshots. After the wait, each press is scored using snapshots around its original timestamp, not where your fingers rest later. This tracking buffer stores coordinates only. The separate video cache records locally when you start it.
 - **Camera delay** defaults to **120 ms** and shifts the expected video timestamp to match a delayed phone/webcam feed. Start near 0 ms for a local webcam, or click **Auto-Sync** after 5+ presses to set it from your measured fingertip arrival offset. Waiting longer and aligning video delay are separate controls.
 - Only independent camera frames count. Matching uses a weighted median, agreement across at least two frames, proximity, and separation from competing fingers. Unclear matches stay **unverified** and do not reduce finger accuracy or add wrong-finger habits. Confidence is a heuristic score, not a calibrated probability.
 - Neighboring keystrokes split their frame windows at the midpoint, so a later reach cannot win an earlier press. At very high typing speeds or low frame rates, some presses will remain unverified.
@@ -101,12 +101,20 @@ Regression tests cover native candidate controls, Latin-mode isolation, iframe e
 3. **In-Page JavaScript Bridge (`window.FingerSenseBridge`):**
    - `getStats()`, `resetStats()`, `getMode()`, `subscribe(fn)`, `exportJSON()`.
 
+### 4. Rolling 3-Minute Video Cache (for Astra 6.3 / Video Analysis)
+In the Camera & Calibration panel, click **`Start 3m Cache`** (adjustable `1 / 2 / 3 / 5 min`) to keep a rolling **ping-pong double-buffered** `.webm` cache in browser memory (~27 MB max at 3 min / `1.2 Mbps`).
+- **`With overlay` checked:** Records the key grid, fingertip dots, and a live `REC MM:SS.cc` timestamp badge so Astra 6.3 can cross-check frames directly against the exported JSON keylog.
+- **`With overlay` unchecked:** Records clean rotated/zoomed camera video without overlays.
+- Click **`Save Clip`** to preview inline, download the playable **`.webm`**, and download the synced **Astra Keylog (`.json`)** containing `format: "fingersense-clip-v1"`, camera/calibration metadata, and every keypress with `relMs` / `relTime` relative to clip start.
+- **English letters/words only:** The number row (`1–0`) is excluded from `KEYS`, the heatmap, camera grid, and cleaned external articles so numbers and IME candidate keys never interfere with finger grading.
+
 ---
 
 ## Architecture & File Map
 
 | File | Responsibility |
 | --- | --- |
+| [video-cache.js](video-cache.js) | Ping-pong double-buffered `MediaRecorder` rolling cache (`.webm` + frame-aligned keypress timestamps for Astra 6.3). |
 | [index.html](index.html) | App layout, camera/calibration panel, typing trainer, article picker, Chinese/IME panel, accuracy heatmap keyboard, modals. |
 | [styles.css](styles.css) | Dark-mode UI styling, responsive 2-column workspace, heatmap tiers (green/yellow/red), embed mode, and calibration overlays. |
 | [app.js](app.js) | Main controller: camera loop, canvas overlays, calibration wizards, typing modes, stats sync, article recommendations, IME capture, and bridge wiring. |
