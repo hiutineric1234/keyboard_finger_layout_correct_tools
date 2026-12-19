@@ -31,6 +31,12 @@ To move existing records, export a JSON backup from the old V2 page, then import
 
 The original V2 files are retained at their old location. Future changes to the migrated trainer belong in this repository's `training-v2/` directory. Its IME regression checks run as part of `npm test`.
 
+### Shared appearance and previous results
+
+`theme.css` is the shared source of colors, surfaces, borders, radii, and status tokens. Both FingerSense and V2 load it; V2's layout and component rules live in `training-v2/cangjie.css`, with aliases for the shared tokens. The embedded trainer follows the site's dark appearance instead of maintaining a separate light palette.
+
+Previous results belong in browser storage or an imported backup, never as sample scores embedded in HTML or JavaScript. Export the old page's JSON and import it on the new V2 page to populate history, rankings, notes, and character statistics. Do not commit personal backup files. If the old `file://` page cannot be opened by browser automation, open it manually and export there; serving a copy at a new HTTP address will not recover that old browser storage.
+
 ### Recognition and the one-second cache
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.

@@ -3,4 +3,6 @@ node_modules/
 Thumbs.db
 *.log
 session-log.jsonl
+cangjie-practice-backup-*.json
+cangjie-chat-history.json
 user-stats.json
