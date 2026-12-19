@@ -207,7 +207,13 @@
             <button type="button" class="mode-pill" data-mode="words">Common Words</button>
             <button type="button" class="mode-pill" data-mode="sandbox">Free Typing</button>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="restartBtn">Restart</button>
+          <div class="mode-actions">
+            <label class="toggle-chip letters-only-toggle" title="Skip punctuation &amp; symbols (.,;/) — type A–Z letters and Space only">
+              <input type="checkbox" id="toggleLettersOnly" />
+              <span>Letters Only</span>
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="restartBtn">Restart</button>
+          </div>
         </div>
 
         <div class="camera-guidance">
@@ -239,6 +245,7 @@
             <span class="legend-inline">
               <span class="dot-legend"><i class="leg-ok"></i>Right finger</span>
               <span class="dot-legend"><i class="leg-warn"></i>Wrong finger</span>
+              <span class="dot-legend"><i class="leg-corrected"></i>Corrected (wrong)</span>
               <span class="dot-legend"><i class="leg-err"></i>Wrong key</span>
             </span>
           </div>

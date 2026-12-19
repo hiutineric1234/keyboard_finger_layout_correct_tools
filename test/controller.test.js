@@ -51,7 +51,7 @@ function controller(mode = 'sandbox', prompt = null) {
     setTimeout: (fn, wait) => timers.push({ fn, wait }),
   });
   vm.runInContext(source, context);
-  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
+  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, setLettersOnly, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
   app.setMode(mode, prompt);
   app.state.calibrated = true;
   app.tracker.stream = { active: true };
@@ -225,4 +225,121 @@ test('a later pinky near P cannot shift Auto-Sync away from the original ring fi
   assert.equal(app.state.cameraMatches, 1);
   assert.equal(app.state.cameraAttempts, 1);
   assert.equal(app.state.results[0].cls, 'warn');
+});
+
+test('renderPrompt groups each full word with its trailing space and marks space spans', () => {
+  const app = controller('habits', 'by try');
+  const html = app.nodes.get('promptText').innerHTML;
+  const words = html.split('<span class="prompt-word">').slice(1);
+  assert.equal(words.length, 2);
+  assert.ok(words[0].includes('>b</span>') && words[0].includes('>y</span>') && words[0].includes('ch-space') && words[0].includes('>·</span>'));
+  assert.ok(words[0].includes('current'));
+  assert.ok(words[1].includes('>t</span>') && words[1].includes('>r</span>') && words[1].includes('>y</span>'));
+  assert.ok(!words[1].includes('ch-space'));
+});
+
+test('Letters Only mode strips symbols from prompts while keeping Space and filters sandbox symbols', () => {
+  const app = controller('homerow');
+  app.setLettersOnly(true);
+  assert.equal(app.state.targetText, 'asdf jkl fdsa lkj adsf jlk fj dk sl a');
+  assert.ok(!/[.,;/]/.test(app.state.targetText));
+  assert.ok(app.state.targetText.includes(' '));
+
+  app.setMode('habits', 'a, b; c. d/e');
+  assert.equal(app.state.targetText, 'a b c d e');
+  for (const code of ['KeyA', 'Space', 'KeyB', 'Space', 'KeyC', 'Space', 'KeyD', 'Space', 'KeyE']) {
+    app.press(code);
+  }
+  assert.equal(app.state.cursor, app.state.targetText.length);
+  assert.equal(app.state.correctKeys, 9);
+
+  app.setMode('sandbox');
+  app.press('Semicolon');
+  app.press('Comma');
+  app.press('Period');
+  app.press('Slash');
+  assert.equal(app.state.totalTyped, 0);
+  app.press('KeyF');
+  app.press('Space');
+  assert.equal(app.state.totalTyped, 2);
+});
+
+test('backspacing a wrong or previously typed key marks it corrected and keeps it counted wrong', () => {
+  const app = controller('habits', 'cat');
+  app.press('KeyC');
+  app.press('KeyX'); // wrong key at index 1 ('a')
+  app.press('Backspace');
+  app.press('KeyA'); // corrected 'a' at index 1 — must stay marked 'corrected' and wrong
+  assert.equal(app.state.results[1], 'corrected');
+  assert.equal(app.state.correctKeys, 1);
+  assert.equal(app.state.totalTyped, 2);
+
+  // Even when the camera verifies the right finger on the corrected press, it must not turn green ('ok').
+  const { kx, ky } = keyboard.KEYS.KeyA;
+  app.tracker.buffer = [1033, 1066, 1100].map((ts) => ({
+    ts,
+    hands: [{ hand: 'Left', tips: { 'L-Pinky': { kx, ky } } }],
+  }));
+  app.at(1300);
+  app.resolvePendingEvals(1300);
+  assert.equal(app.state.results[1], 'corrected');
+  assert.ok(app.nodes.get('promptText').innerHTML.includes('class="ch corrected"'));
+
+  app.press('KeyT');
+  assert.equal(app.state.correctKeys, 2);
+  assert.equal(app.state.totalTyped, 3);
+  assert.equal(app.nodes.get('metricKeyAcc').textContent, '67%');
+
+  // Backspacing over a previously credited character revokes credit and marks re-type 'corrected'.
+  const app2 = controller('habits', 'ab');
+  app2.press('KeyA');
+  assert.equal(app2.state.correctKeys, 1);
+  assert.equal(app2.state.totalTyped, 1);
+  app2.press('Backspace');
+  assert.equal(app2.state.correctKeys, 0);
+  app2.press('KeyA');
+  assert.equal(app2.state.results[0], 'corrected');
+  assert.equal(app2.state.correctKeys, 0);
+  assert.equal(app2.state.totalTyped, 1);
+  assert.equal(app2.nodes.get('metricKeyAcc').textContent, '0%');
+});
+
+test('backspacing a wrong-finger (yellow) key and retyping with the right finger keeps wrong stats intact', () => {
+  const app = controller('habits', 'c');
+  const { kx, ky } = keyboard.KEYS.KeyC;
+
+  // Initial press uses wrong finger (L-Index) -> yellow 'warn' and logged as wrong.
+  app.press('KeyC');
+  app.tracker.buffer = [1033, 1066, 1100].map((ts) => ({
+    ts,
+    hands: [{ hand: 'Left', tips: { 'L-Index': { kx, ky } } }],
+  }));
+  app.at(1300);
+  app.resolvePendingEvals(1300);
+  assert.equal(app.state.results[0], 'warn');
+  assert.equal(app.state.fingerEvaluated, 1);
+  assert.equal(app.state.fingerCorrect, 0);
+  const firstSummary = statsStore.getKeySummary(app.state.lifetimeStats, 'KeyC');
+  assert.equal(firstSummary.wrong, 1);
+  assert.equal(firstSummary.correct, 0);
+
+  // Backspace and retry with right finger (L-Middle) -> marked 'corrected' (not 'ok')
+  // and must NOT credit fingerCorrect, lifetimeStats, or correctKeys.
+  app.press('Backspace');
+  app.at(1400);
+  app.press('KeyC');
+  app.tracker.buffer = [1433, 1466, 1500].map((ts) => ({
+    ts,
+    hands: [{ hand: 'Left', tips: { 'L-Middle': { kx, ky } } }],
+  }));
+  app.at(1700);
+  app.resolvePendingEvals(1700);
+
+  assert.equal(app.state.results[0], 'corrected');
+  assert.equal(app.state.fingerEvaluated, 1);
+  assert.equal(app.state.fingerCorrect, 0);
+  const retrySummary = statsStore.getKeySummary(app.state.lifetimeStats, 'KeyC');
+  assert.equal(retrySummary.wrong, 1);
+  assert.equal(retrySummary.correct, 0);
+  assert.equal(app.state.correctKeys, 0);
 });

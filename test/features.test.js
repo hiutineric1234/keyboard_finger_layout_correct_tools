@@ -14,8 +14,10 @@ import {
 import {
   analyzeArticleText,
   cleanExternalText,
+  groupPromptWordIndices,
   indexArticles,
   recommendArticles,
+  stripPromptSymbols,
 } from '../article-matcher.js';
 import { KEYS, KEY_ROWS } from '../keyboard-map.js';
 import { VideoCacheRecorder, formatRelTime } from '../video-cache.js';
@@ -193,4 +195,31 @@ test('VideoCacheRecorder ping-pong buffer stays bounded and exports valid clip +
   }
   assert.equal(cache.active, false);
   assert.equal(cache.slots.length, 0);
+});
+
+test('stripPromptSymbols removes punctuation and digits while keeping A-Z and single spaces', () => {
+  assert.equal(stripPromptSymbols('asdf jkl; fdsa ;lkj'), 'asdf jkl fdsa lkj');
+  assert.equal(stripPromptSymbols('p; ol. a/b, c-d! e? "f\'g" 123'), 'p ol a b c d e fg');
+  assert.equal(stripPromptSymbols('  café — naïve/test,  one.  '), 'cafe naive test one');
+  assert.equal(stripPromptSymbols(''), '');
+});
+
+test('groupPromptWordIndices keeps each full word attached to its trailing space', () => {
+  const sample = 'by try cap';
+  const groups = groupPromptWordIndices(sample.length, (i) => sample[i]);
+  assert.deepEqual(groups, [
+    [0, 1, 2],
+    [3, 4, 5, 6],
+    [7, 8, 9],
+  ]);
+  assert.deepEqual(
+    groups.map((idxs) => idxs.map((i) => sample[i]).join('')),
+    ['by ', 'try ', 'cap']
+  );
+  assert.deepEqual(groupPromptWordIndices(0, () => ''), []);
+  const edge = ' a  b ';
+  assert.deepEqual(
+    groupPromptWordIndices(edge.length, (i) => edge[i]).map((idxs) => idxs.map((i) => edge[i]).join('')),
+    [' ', 'a ', ' ', 'b ']
+  );
 });

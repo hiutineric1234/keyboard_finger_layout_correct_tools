@@ -32,8 +32,10 @@ import {
 } from './stats-store.js';
 import {
   cleanExternalText,
+  groupPromptWordIndices,
   indexArticles,
   recommendArticles,
+  stripPromptSymbols,
 } from './article-matcher.js';
 import { initBridge } from './fingersense-bridge.js';
 import { VideoCacheRecorder, formatRelTime } from './video-cache.js';
@@ -112,6 +114,7 @@ const els = {
   delegateReadout: document.getElementById('delegateReadout'),
 
   modePills: document.getElementById('modePills'),
+  toggleLettersOnly: document.getElementById('toggleLettersOnly'),
   restartBtn: document.getElementById('restartBtn'),
   modeDescription: document.getElementById('modeDescription'),
 
@@ -233,6 +236,8 @@ const state = {
   targetText: '',
   cursor: 0,
   currentCharErrored: false,
+  erroredIndices: new Set(),
+  creditedIndices: new Set(),
   results: [], // per-char in prompt mode OR tape items in sandbox
   startTime: null,
 
@@ -329,6 +334,7 @@ function loadSettings() {
     deviceId: '',
     cameraDelayMs: 120,
     analysisWaitMs: 300,
+    lettersOnly: false,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -345,6 +351,7 @@ function loadSettings() {
     merged.panY = Math.max(-0.45, Math.min(0.45, Number(merged.panY) || 0));
     merged.cameraDelayMs = Math.max(0, Math.min(1500, Number(merged.cameraDelayMs) || 0));
     merged.analysisWaitMs = Math.max(150, Math.min(2000, Number(merged.analysisWaitMs) || 300));
+    merged.lettersOnly = Boolean(merged.lettersOnly);
     return merged;
   } catch {
     return defaults;
@@ -873,6 +880,12 @@ function commitEvaluation(job, camPred) {
     fused.badge = 'Anchor lifted';
   }
 
+  const isCorrected =
+    job.mode !== 'sandbox' &&
+    job.mode !== 'ime' &&
+    (Boolean(job.wasCorrected) ||
+      (job.resultIdx !== null && job.resultIdx !== undefined && state.erroredIndices.has(job.resultIdx)));
+
   if (tracker.isRunning) {
     state.hitRings.push({
       kx: job.keyInfo.kx,
@@ -889,8 +902,10 @@ function commitEvaluation(job, camPred) {
   }
 
   if (fused.status === 'correct') {
-    state.fingerEvaluated += 1;
-    state.fingerCorrect += 1;
+    if (!isCorrected) {
+      state.fingerEvaluated += 1;
+      state.fingerCorrect += 1;
+    }
   } else if (fused.status === 'wrong') {
     state.fingerEvaluated += 1;
     const reason =
@@ -908,9 +923,12 @@ function commitEvaluation(job, camPred) {
     renderHabits();
   }
 
-  // Persist verified accuracy verdict ('correct' | 'wrong') for heatmap & cross-project bridge
+  // Persist verified accuracy verdict ('correct' | 'wrong') for heatmap & cross-project bridge.
+  // Do not credit backspaced retries as correct so weak-key stats & article recommendations stay honest.
   const sessionType = job.mode === 'ime' ? 'zh' : 'en';
+  const shouldPersistStats = !(isCorrected && fused.status === 'correct');
   if (
+    shouldPersistStats &&
     recordKeyResult(state.lifetimeStats, {
       code: job.code,
       status: fused.status,
@@ -938,11 +956,14 @@ function commitEvaluation(job, camPred) {
   let promptClass = 'unknown';
   let bannerStatus = 'idle';
   if (fused.status === 'correct') {
-    bannerStatus = 'correct';
-    promptClass = 'ok';
+    bannerStatus = isCorrected ? 'wrong' : 'correct';
+    promptClass = isCorrected ? 'corrected' : 'ok';
   } else if (fused.status === 'wrong' || fused.status === 'suspicious') {
     bannerStatus = 'wrong';
     promptClass = 'warn';
+  } else if (isCorrected) {
+    bannerStatus = 'wrong';
+    promptClass = 'corrected';
   }
 
   if (job.mode === 'sandbox' || job.mode === 'ime') {
@@ -957,9 +978,19 @@ function commitEvaluation(job, camPred) {
     updateSignalChips(camPred, job.timingPred);
     els.feedbackBanner.dataset.status = bannerStatus;
     els.feedbackKey.textContent = job.keyInfo.label === 'Space' ? '␣' : job.keyInfo.label;
-    els.feedbackTitle.textContent = fused.headline;
+    els.feedbackTitle.textContent = isCorrected
+      ? fused.status === 'correct'
+        ? `Corrected "${job.keyInfo.label}" (original error kept in stats)`
+        : fused.status === 'unknown'
+          ? `Corrected "${job.keyInfo.label}" (still counts as wrong)`
+          : fused.headline
+      : fused.headline;
     els.feedbackMeta.textContent = fused.detail;
-    els.feedbackConfidence.textContent = fused.badge;
+    els.feedbackConfidence.textContent = isCorrected
+      ? fused.status === 'unknown'
+        ? 'Corrected'
+        : 'Corrected (wrong)'
+      : fused.badge;
   }
 
   if (fused.status === 'wrong') {
@@ -1561,7 +1592,7 @@ async function loadArticlesLibrary() {
   if (state.mode === 'articles') {
     const a = getSelectedArticle();
     if (a) {
-      state.targetText = a.text;
+      state.targetText = formatPromptText(a.text);
       renderPrompt();
       highlightTargetKey();
     }
@@ -1711,6 +1742,7 @@ function buildKeyboardUI() {
       keyEl.style.setProperty('--finger-color', FINGERS[k.expectedFingers[0]].color);
       keyEl.textContent = k.label === 'Space' ? 'SPACE' : k.label;
       keyEl.dataset.code = code;
+      keyEl.dataset.symbol = k.char !== ' ' && !/^[a-z]$/.test(k.char) ? 'true' : 'false';
       if (keyEl.addEventListener) {
         keyEl.addEventListener('mouseenter', () => {
           if (!state.selectedKeyCode) renderKeyInspector(code);
@@ -1802,6 +1834,28 @@ function updateSignalChips(cameraPred, timingPred) {
   }
 }
 
+function formatPromptText(text) {
+  return state.settings.lettersOnly ? stripPromptSymbols(text) : String(text || '');
+}
+
+function syncLettersOnlyUI() {
+  const enabled = Boolean(state.settings.lettersOnly);
+  if (els.toggleLettersOnly) {
+    els.toggleLettersOnly.checked = enabled;
+    els.toggleLettersOnly.closest?.('.letters-only-toggle')?.classList?.toggle('active', enabled);
+  }
+  els.onscreenKeyboard?.classList?.toggle('letters-only', enabled);
+}
+
+function setLettersOnly(enabled) {
+  state.settings.lettersOnly = Boolean(enabled);
+  saveSettings();
+  syncLettersOnlyUI();
+  if (state.mode !== 'ime') {
+    setMode(state.mode);
+  }
+}
+
 // Practice mode & prompt rendering
 function setMode(modeId, customPrompt = null) {
   state.mode = modeId;
@@ -1810,15 +1864,21 @@ function setMode(modeId, customPrompt = null) {
   }
 
   const mode = PRACTICE_MODES[modeId];
-  els.modeDescription.textContent = customPrompt
+  const baseDesc = customPrompt
     ? 'Custom drill generated from your weakest keys.'
     : mode.description;
+  els.modeDescription.textContent =
+    state.settings.lettersOnly && modeId !== 'ime'
+      ? `${baseDesc} • Letters Only (A–Z + Space)`
+      : baseDesc;
 
   state.promptGeneration += 1;
   state.pendingEvals = [];
   state.lastKeyCameraTs = null;
   state.cursor = 0;
   state.currentCharErrored = false;
+  state.erroredIndices = new Set();
+  state.creditedIndices = new Set();
   state.results = [];
   state.startTime = null;
   state.totalTyped = 0;
@@ -1842,14 +1902,14 @@ function setMode(modeId, customPrompt = null) {
     }
     const a = getSelectedArticle();
     state.targetText = a
-      ? a.text
+      ? formatPromptText(a.text)
       : 'Open-source article library is loading. You can also click + Wikipedia or + Paste.';
   } else if (modeId === 'anchor') {
-    state.targetText = getCurrentAnchorDrill().prompt;
+    state.targetText = formatPromptText(getCurrentAnchorDrill().prompt);
   } else if (customPrompt) {
-    state.targetText = customPrompt;
+    state.targetText = formatPromptText(customPrompt);
   } else {
-    state.targetText = mode.prompts[state.promptIdx % mode.prompts.length];
+    state.targetText = formatPromptText(mode.prompts[state.promptIdx % mode.prompts.length]);
   }
 
   if (els.articleBar) els.articleBar.hidden = modeId !== 'articles';
@@ -1863,6 +1923,7 @@ function setMode(modeId, customPrompt = null) {
     }
   }
 
+  syncLettersOnlyUI();
   updateAnchorStatusBadge();
   renderPrompt();
   highlightTargetKey();
@@ -1875,32 +1936,51 @@ function renderPrompt() {
       els.promptText.innerHTML =
         state.mode === 'ime'
           ? '<span class="muted">Physical keystroke grades will appear here as you type Chinese above…</span>'
-          : '<span class="muted">Type any letters, numbers, or Space…</span>';
+          : state.settings.lettersOnly
+            ? '<span class="muted">Type any letters (A–Z) or Space…</span>'
+            : '<span class="muted">Type any letters, punctuation, or Space…</span>';
       return;
     }
     const tail = state.results.slice(-48);
-    els.promptText.innerHTML = tail
-      .map((item) => {
-        const display = item.char === ' ' ? '·' : escapeHtml(item.char);
-        const cls = item.cls || 'unknown';
-        return `<span class="ch ${cls}">${display}</span>`;
+    const groups = groupPromptWordIndices(tail.length, (i) => tail[i].char);
+    els.promptText.innerHTML = groups
+      .map((indices) => {
+        const inner = indices
+          .map((i) => {
+            const item = tail[i];
+            const isSpace = item.char === ' ';
+            const display = isSpace ? '·' : escapeHtml(item.char);
+            const cls = item.cls || 'unknown';
+            return `<span class="ch${isSpace ? ' ch-space' : ''} ${cls}">${display}</span>`;
+          })
+          .join('');
+        return `<span class="prompt-word">${inner}</span>`;
       })
       .join('');
     return;
   }
 
   const chars = state.targetText.split('');
-  els.promptText.innerHTML = chars
-    .map((ch, idx) => {
-      const display = ch === ' ' ? '·' : escapeHtml(ch);
-      if (idx < state.cursor) {
-        const res = state.results[idx] || 'unknown';
-        return `<span class="ch ${res}">${display}</span>`;
-      }
-      if (idx === state.cursor) {
-        return `<span class="ch current${state.currentCharErrored ? ' current-err' : ''}">${display}</span>`;
-      }
-      return `<span class="ch">${display}</span>`;
+  const groups = groupPromptWordIndices(chars.length, (i) => chars[i]);
+  els.promptText.innerHTML = groups
+    .map((indices) => {
+      const inner = indices
+        .map((idx) => {
+          const ch = chars[idx];
+          const isSpace = ch === ' ';
+          const spaceCls = isSpace ? ' ch-space' : '';
+          const display = isSpace ? '·' : escapeHtml(ch);
+          if (idx < state.cursor) {
+            const res = state.results[idx] || (state.erroredIndices.has(idx) ? 'corrected' : 'unknown');
+            return `<span class="ch${spaceCls} ${res}">${display}</span>`;
+          }
+          if (idx === state.cursor) {
+            return `<span class="ch${spaceCls} current${state.currentCharErrored ? ' current-err' : ''}">${display}</span>`;
+          }
+          return `<span class="ch${spaceCls}">${display}</span>`;
+        })
+        .join('');
+      return `<span class="prompt-word">${inner}</span>`;
     })
     .join('');
 }
@@ -2021,7 +2101,7 @@ function buildWeakKeyDrill() {
     .sort((a, b) => b[1].wrongCount - a[1].wrongCount)
     .slice(0, 5)
     .map(([code]) => KEYS[code].char)
-    .filter((ch) => ch !== ' ');
+    .filter((ch) => (state.settings.lettersOnly ? /^[a-z]$/.test(ch) : ch !== ' '));
 
   if (topKeys.length === 0) return;
 
@@ -2262,8 +2342,13 @@ function handleKeyDown(ev) {
     }
     if (state.currentCharErrored) {
       state.currentCharErrored = false;
+      state.erroredIndices.add(state.cursor);
     } else if (state.cursor > 0) {
       state.cursor -= 1;
+      state.erroredIndices.add(state.cursor);
+      if (state.creditedIndices.delete(state.cursor)) {
+        state.correctKeys = Math.max(0, state.correctKeys - 1);
+      }
       delete state.results[state.cursor];
       state.currentCharErrored = false;
     }
@@ -2275,6 +2360,14 @@ function handleKeyDown(ev) {
 
   const keyInfo = KEYS[ev.code];
   if (!keyInfo) return;
+  if (
+    state.mode === 'sandbox' &&
+    state.settings.lettersOnly &&
+    keyInfo.char !== ' ' &&
+    !/^[a-z]$/.test(keyInfo.char)
+  ) {
+    return;
+  }
   if (state.calibMode) return;
   if (state.mode !== 'sandbox' && state.mode !== 'ime' && state.cursor >= state.targetText.length) return;
 
@@ -2317,7 +2410,7 @@ function handleKeyDown(ev) {
   const seq = ++state.evalSeq;
   state.lastEvalSeq = seq;
 
-  const scheduleOrCommit = (resultIdx, resultRef) => {
+  const scheduleOrCommit = (resultIdx, resultRef, extra = {}) => {
     const job = {
       seq,
       code: ev.code,
@@ -2335,6 +2428,7 @@ function handleKeyDown(ev) {
       deadline: now + Math.max(state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS),
       usedCamera: tracker.isRunning,
       trackingRevision: tracker.revision,
+      ...extra,
     };
 
     if (tracker.isRunning) {
@@ -2365,23 +2459,32 @@ function handleKeyDown(ev) {
     state.results.push(item);
     scheduleOrCommit(null, item);
   } else {
-    const expectedChar = state.targetText[state.cursor]?.toLowerCase();
+    const idx = state.cursor;
+    const expectedChar = state.targetText[idx]?.toLowerCase();
     const isRightKey = keyChar === expectedChar;
-    state.totalTyped += 1;
+    const alreadyErrored = state.erroredIndices.has(idx);
 
     if (isRightKey) {
-      state.correctKeys += 1;
+      if (!alreadyErrored) {
+        state.totalTyped += 1;
+        state.correctKeys += 1;
+        state.creditedIndices.add(idx);
+        state.results[idx] = 'unknown';
+      } else {
+        // Backspaced or previously mistyped: mark with corrected color and keep it counted as wrong.
+        state.results[idx] = 'corrected';
+      }
       state.currentCharErrored = false;
-      const idx = state.cursor;
-      state.results[idx] = 'unknown';
       state.cursor += 1;
-      scheduleOrCommit(idx, null);
+      scheduleOrCommit(idx, null, { wasCorrected: alreadyErrored });
     } else if (keyChar === ' ' && expectedChar !== ' ') {
       // Space mid-word: skip only the rest of this word and stay aligned to the next word
+      state.totalTyped += 1;
       const nextSpace = state.targetText.indexOf(' ', state.cursor);
       const endOfWord = nextSpace === -1 ? state.targetText.length : nextSpace;
       for (let i = state.cursor; i < endOfWord; i++) {
         state.results[i] = 'err';
+        state.erroredIndices.add(i);
       }
       if (nextSpace !== -1) {
         state.results[nextSpace] = 'unknown';
@@ -2405,6 +2508,8 @@ function handleKeyDown(ev) {
       flashKey(ev.code, 'flash-err');
     } else {
       // Wrong key: stay on the current character so the rest of the sentence never shifts out of sync
+      state.totalTyped += 1;
+      state.erroredIndices.add(idx);
       state.currentCharErrored = true;
       const cameraPred = tracker.isRunning && state.calibrated
         ? tracker.predictFingerForKey(ev.code)
@@ -2571,6 +2676,7 @@ function init() {
   recomputeHomographies();
   syncConfirmGridButton();
   buildKeyboardUI();
+  syncLettersOnlyUI();
   setupCanvasInteractions();
   setMode('habits');
   renderHabits();
@@ -2873,6 +2979,11 @@ function init() {
     if (!btn) return;
     btn.blur();
     setMode(btn.dataset.mode);
+  });
+
+  els.toggleLettersOnly?.addEventListener('change', () => {
+    setLettersOnly(els.toggleLettersOnly.checked);
+    els.toggleLettersOnly.blur();
   });
 
   els.restartBtn.addEventListener('click', () => {

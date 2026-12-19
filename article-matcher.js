@@ -39,6 +39,38 @@ export function cleanExternalText(raw, maxChars = 500) {
 }
 
 /**
+ * Strip punctuation, symbols, and digits for Letters Only mode while keeping
+ * English letters (A–Z, a–z) and single ASCII spaces.
+ */
+export function stripPromptSymbols(rawText) {
+  return String(rawText || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-/\u2013\u2014]+/g, ' ')
+    .replace(/[^A-Za-z ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Partition prompt character indices into indivisible word groups where each
+ * word stays attached to its trailing space so lines wrap only between words.
+ */
+export function groupPromptWordIndices(length, getCharAt) {
+  const groups = [];
+  let current = [];
+  for (let i = 0; i < length; i++) {
+    current.push(i);
+    if (getCharAt(i) === ' ') {
+      groups.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
+/**
  * Compute letter counts, densities, word count, and top distinctive letters.
  */
 export function analyzeArticleText(text) {
