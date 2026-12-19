@@ -15,9 +15,56 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+const LOG_FILE = path.join(__dirname, 'session-log.jsonl');
+const MAX_LOG_BODY = 64 * 1024;
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_LOG_BODY) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/log') {
+      const payload = await readJsonBody(req);
+      const entry = { serverTs: new Date().toISOString(), ...payload };
+      await fs.appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
+      console.log(entry.line || `[${entry.kind || 'log'}] ${JSON.stringify(entry)}`);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/log/clear') {
+      await fs.writeFile(LOG_FILE, '', 'utf8');
+      console.log('[cleared] session-log.jsonl');
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
     const relPath = reqUrl.pathname === '/' ? 'index.html' : reqUrl.pathname.replace(/^\/+/, '');
     const filePath = path.resolve(__dirname, relPath);
 

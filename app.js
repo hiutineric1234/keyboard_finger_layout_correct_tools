@@ -18,11 +18,11 @@ import {
   transformCorners,
 } from './homography.js';
 import { HAND_CONNECTIONS, HandTracker } from './hand-tracker.js';
+import { cameraGuidance } from './camera-diagnostics.js';
 
 const STORAGE_KEY_CALIB = 'fingersense.calibration.v1';
 const STORAGE_KEY_SETTINGS = 'fingersense.settings.v1';
-const CAM_LOOKBACK_MS = 60;
-const CAM_LOOKAHEAD_MS = 170;
+const CAM_WINDOW_MS = 70;
 
 // True 4.5:1 ANSI Q->P / Z->/ proportions for a 16:9 canvas
 const DEFAULT_CORNERS = buildSquareCornersFromQP(
@@ -58,6 +58,11 @@ const els = {
   tapCalibBtn: document.getElementById('tapCalibBtn'),
   clickCalibBtn: document.getElementById('clickCalibBtn'),
   resetCornersBtn: document.getElementById('resetCornersBtn'),
+  confirmGridBtn: document.getElementById('confirmGridBtn'),
+  cameraDelay: document.getElementById('cameraDelay'),
+  autoSyncDelayBtn: document.getElementById('autoSyncDelayBtn'),
+  analysisWait: document.getElementById('analysisWait'),
+  cameraGuidance: document.getElementById('cameraGuidance'),
 
   tuneWDown: document.getElementById('tuneWDown'),
   tuneWUp: document.getElementById('tuneWUp'),
@@ -101,6 +106,13 @@ const els = {
   clearHabitsBtn: document.getElementById('clearHabitsBtn'),
   drillWeakBtn: document.getElementById('drillWeakBtn'),
 
+  toggleConsoleBtn: document.getElementById('toggleConsoleBtn'),
+  debugConsolePanel: document.getElementById('debugConsolePanel'),
+  debugConsoleLog: document.getElementById('debugConsoleLog'),
+  markGoodBtn: document.getElementById('markGoodBtn'),
+  markBadBtn: document.getElementById('markBadBtn'),
+  clearLogBtn: document.getElementById('clearLogBtn'),
+
   ipadModal: document.getElementById('ipadModal'),
   openIpadModalBtn: document.getElementById('openIpadModalBtn'),
   openIpadModalBtn2: document.getElementById('openIpadModalBtn2'),
@@ -118,6 +130,10 @@ const state = {
   settings: loadSettings(),
   H_keyToImg: null, // maps (kx, ky) -> normalized image (x, y)
   H_imgToKey: null, // maps normalized image (x, y) -> (kx, ky)
+  calibrated: false, // verify saved alignment once per camera session/view
+  hasSavedCalibration: hasSavedCorners(),
+  lastKeyCameraTs: null,
+  arrivalDeltas: [],
 
   dragIndex: -1,
   dragMode: null, // 'corner' | 'grid' | 'pan' | null
@@ -180,7 +196,45 @@ function loadCorners() {
   return DEFAULT_CORNERS.map((p) => ({ ...p }));
 }
 
+function hasSavedCorners() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CALIB);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return (
+      Array.isArray(parsed) &&
+      parsed.length === 4 &&
+      parsed.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getSuggestedDelayMs() {
+  if (state.arrivalDeltas.length < 5) return null;
+  const sorted = [...state.arrivalDeltas].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const med = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  return Math.round(med / 10) * 10;
+}
+
+function syncConfirmGridButton() {
+  const btn = els.confirmGridBtn;
+  if (!btn) return;
+  if (!tracker.isRunning) {
+    if (btn.dataset) delete btn.dataset.confirmed;
+    btn.textContent = 'Grid aligned';
+    return;
+  }
+  if (btn.dataset) btn.dataset.confirmed = String(state.calibrated);
+  btn.textContent = state.calibrated ? 'Grid Aligned ✓' : 'Confirm Grid!';
+}
+
 function saveCorners() {
+  state.calibrated = Boolean(state.H_imgToKey);
+  state.hasSavedCalibration = true;
+  syncConfirmGridButton();
   try {
     localStorage.setItem(STORAGE_KEY_CALIB, JSON.stringify(state.corners));
   } catch {
@@ -198,6 +252,8 @@ function loadSettings() {
     swapHands: false,
     showGrid: true,
     deviceId: '',
+    cameraDelayMs: 120,
+    analysisWaitMs: 300,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -212,6 +268,8 @@ function loadSettings() {
     merged.zoom = Math.max(1, Math.min(3, Number(merged.zoom) || 1));
     merged.panX = Math.max(-0.45, Math.min(0.45, Number(merged.panX) || 0));
     merged.panY = Math.max(-0.45, Math.min(0.45, Number(merged.panY) || 0));
+    merged.cameraDelayMs = Math.max(0, Math.min(1500, Number(merged.cameraDelayMs) || 0));
+    merged.analysisWaitMs = Math.max(150, Math.min(2000, Number(merged.analysisWaitMs) || 300));
     return merged;
   } catch {
     return defaults;
@@ -227,10 +285,22 @@ function saveSettings() {
 }
 
 function recomputeHomographies() {
+  tracker.resetTracking();
   const imgToKey = computeHomography(state.corners, ANCHOR_DST);
   const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
   state.H_imgToKey = imgToKey;
   state.H_keyToImg = keyToImg;
+}
+
+// View changes invalidate both cached positions and the confirmed key grid.
+function applyTrackerOrientation(options) {
+  const revision = tracker.revision;
+  tracker.setOrientation(options);
+  if (tracker.revision !== revision) {
+    state.calibrated = false;
+    state.lastKeyCameraTs = null;
+    syncConfirmGridButton();
+  }
 }
 
 // Status helper
@@ -274,10 +344,13 @@ async function handleToggleCamera() {
     els.cameraPlaceholder.hidden = false;
     els.handsReadout.textContent = 'Hands detected: 0';
     setStatus('Camera off', 'idle');
+    syncConfirmGridButton();
     return;
   }
 
   els.toggleCameraBtn.disabled = true;
+  state.calibrated = Boolean(state.hasSavedCalibration && state.H_imgToKey);
+  state.lastKeyCameraTs = null;
   try {
     setStatus('Requesting camera…', 'loading');
     const selectedId = els.cameraSelect.value || undefined;
@@ -310,18 +383,22 @@ async function handleToggleCamera() {
     }
 
     setStatus('Tracking active', 'ready');
+    syncConfirmGridButton();
   } catch (err) {
     console.error('Camera start failed:', err);
     tracker.stopCamera();
     els.cameraPlaceholder.hidden = false;
     els.toggleCameraBtn.textContent = 'Start Camera';
     setStatus(`Camera error: ${err?.name || 'unavailable'}`, 'error');
+    syncConfirmGridButton();
   } finally {
     els.toggleCameraBtn.disabled = false;
   }
 }
 
 async function handleCameraSwitch() {
+  state.calibrated = false;
+  syncConfirmGridButton();
   state.settings.deviceId = els.cameraSelect.value;
   saveSettings();
   els.cameraSelect.blur();
@@ -542,7 +619,7 @@ function setupCanvasInteractions() {
       const dy = pt.y - state.dragStartNorm.y;
       state.settings.panX = Math.max(-0.45, Math.min(0.45, state.dragStartPan.x + dx));
       state.settings.panY = Math.max(-0.45, Math.min(0.45, state.dragStartPan.y + dy));
-      tracker.setOrientation({ panX: state.settings.panX, panY: state.settings.panY });
+      applyTrackerOrientation({ panX: state.settings.panX, panY: state.settings.panY });
       return;
     }
 
@@ -613,12 +690,50 @@ function renderLoop() {
       els.canvas.width = frame.width;
       els.canvas.height = frame.height;
     }
-    els.handsReadout.textContent = `Hands detected: ${frame.hands.length} · ${frame.fps} fps`;
+    els.handsReadout.textContent = `Hands detected: ${frame.hands.length} · ${frame.fps} tracking fps`;
   }
+
+  const hint = cameraGuidance({
+    running: tracker.isRunning,
+    modelReady: Boolean(tracker.handLandmarker),
+    calibrated: state.calibrated,
+    hands: frame?.hands || [],
+    fps: frame?.fps || 0,
+    ageMs: frame ? performance.now() - frame.ts : 0,
+    zoom: state.settings.zoom,
+  });
+  els.cameraGuidance.textContent = hint.text;
+  els.cameraGuidance.dataset.state = hint.state;
 
   resolvePendingEvals(performance.now());
   drawScene(frame);
   state.rafId = requestAnimationFrame(renderLoop);
+}
+
+function emitTelemetry(kind, payload, lineText, lineClass = 'unknown') {
+  if (typeof console !== 'undefined' && console.log) {
+    console.log(`[FingerSense] ${lineText}`);
+  }
+
+  const logEl = els.debugConsoleLog;
+  if (logEl && typeof logEl.appendChild === 'function' && typeof document !== 'undefined') {
+    const line = document.createElement('div');
+    line.className = `log-line ${lineClass}`;
+    line.textContent = lineText;
+    logEl.appendChild(line);
+    while (logEl.children && logEl.children.length > 150) {
+      logEl.removeChild(logEl.firstChild);
+    }
+    logEl.scrollTop = logEl.scrollHeight || 0;
+  }
+
+  if (typeof fetch === 'function') {
+    fetch('/api/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, ...payload, line: lineText }),
+    }).catch(() => {});
+  }
 }
 
 function commitEvaluation(job, camPred) {
@@ -698,6 +813,56 @@ function commitEvaluation(job, camPred) {
     flashKey(job.code, 'flash-ok');
   }
 
+  const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
+  if (
+    diag?.bestArrival &&
+    diag.bestArrival.deltaMs >= 0 &&
+    diag.bestArrival.deltaMs <= 500 &&
+    diag.bestArrival.dist <= 0.65
+  ) {
+    state.arrivalDeltas.push(diag.bestArrival.deltaMs);
+    if (state.arrivalDeltas.length > 15) state.arrivalDeltas.shift();
+    const suggested = getSuggestedDelayMs();
+    if (els.autoSyncDelayBtn) {
+      els.autoSyncDelayBtn.disabled = suggested === null;
+      els.autoSyncDelayBtn.textContent = suggested !== null ? `Auto-Sync (${suggested}ms)` : 'Auto-Sync';
+    }
+  }
+  const payload = {
+    code: job.code,
+    expected: job.keyInfo.expectedFingers,
+    fusedStatus: fused.status,
+    camStatus: camPred.status,
+    predictedFinger: camPred.predictedFinger || null,
+    confidence: camPred.confidence ?? null,
+    distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
+    reason: camPred.reason || null,
+    timingStatus: job.timingPred?.status || null,
+    iki: job.timingPred?.iki ?? null,
+    calibrated: state.calibrated,
+    cameraDelayMs: state.settings.cameraDelayMs,
+    analysisWaitMs: state.settings.analysisWaitMs,
+    zoom: state.settings.zoom,
+    rotation: state.settings.rotation,
+    diag,
+  };
+  const winText = diag ? `win=${diag.windowValidFrames}/${diag.windowFrames} fps=${diag.fps} h=${diag.handsNow}` : '';
+  const topText = diag?.top3Window?.length
+    ? `top=[${diag.top3Window.map((t) => `${t.fingerId}:${t.dist}`).join(',')}]`
+    : 'top=[]';
+  const arrText = diag?.bestArrival
+    ? `best=@${diag.bestArrival.deltaMs >= 0 ? '+' : ''}${diag.bestArrival.deltaMs}ms(${diag.bestArrival.fingerId}:${diag.bestArrival.dist})`
+    : 'best=none';
+  const label = job.keyInfo.label === 'Space' ? 'SPACE' : job.keyInfo.label;
+  const camSummary =
+    camPred.status === 'unknown'
+      ? `UNVERIFIED(${camPred.reason || 'unknown'})`
+      : `${camPred.status.toUpperCase()}:${camPred.predictedFinger}(d=${payload.distance},c=${payload.confidence}%)`;
+  const lineText = `[${label}] ${camSummary} | ${winText} | ${topText} | ${arrText}`;
+  const lineClass =
+    fused.status === 'correct' ? 'ok' : fused.status === 'wrong' || fused.status === 'suspicious' ? 'warn' : 'unknown';
+  emitTelemetry('eval', payload, lineText, lineClass);
+
   renderPrompt();
   updateMetrics();
 }
@@ -710,9 +875,13 @@ function resolvePendingEvals(now) {
       continue;
     }
     if (now >= job.deadline) {
-      const camPred = tracker.isRunning
-        ? tracker.predictFingerInWindow(job.code, job.t0 - CAM_LOOKBACK_MS, job.deadline)
-        : { status: 'unknown', reason: 'Camera off' };
+      const camPred = !tracker.isRunning
+        ? { status: 'unknown', reason: 'Camera off' }
+        : !state.calibrated
+          ? { status: 'unknown', reason: 'Check calibration and confirm Grid aligned before finger scoring' }
+          : job.trackingRevision !== tracker.revision
+            ? { status: 'unknown', reason: 'Camera view or grid changed during this press; try again' }
+            : tracker.predictFingerInWindow(job.code, job.startTs, job.endTs, job.targetTs);
       commitEvaluation(job, camPred);
     } else {
       remaining.push(job);
@@ -1113,6 +1282,7 @@ function setMode(modeId, customPrompt = null) {
 
   state.promptGeneration += 1;
   state.pendingEvals = [];
+  state.lastKeyCameraTs = null;
   state.cursor = 0;
   state.currentCharErrored = false;
   state.results = [];
@@ -1333,7 +1503,14 @@ function handleKeyDown(ev) {
   if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
   if (!els.ipadModal.hidden) return;
   const tag = ev.target?.tagName;
-  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const inputType = ev.target?.type;
+  if (
+    tag === 'SELECT' ||
+    tag === 'TEXTAREA' ||
+    (tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(inputType))
+  ) {
+    return;
+  }
 
   if (ev.code === 'Space' || ev.code === 'Slash') {
     ev.preventDefault();
@@ -1352,7 +1529,7 @@ function handleKeyDown(ev) {
       if (res.shouldSwapHands) {
         state.settings.swapHands = !state.settings.swapHands;
         els.toggleSwapHands.checked = state.settings.swapHands;
-        tracker.setOrientation({ swapHands: state.settings.swapHands });
+        applyTrackerOrientation({ swapHands: state.settings.swapHands });
         saveSettings();
       }
       state.corners = res.corners;
@@ -1382,8 +1559,10 @@ function handleKeyDown(ev) {
   }
 
   if (ev.key === 'Backspace') {
+    ev.preventDefault();
     if (state.mode === 'sandbox') {
-      state.results.pop();
+      const removed = state.results.pop();
+      state.pendingEvals = state.pendingEvals.filter((job) => job.resultRef !== removed);
       renderPrompt();
       return;
     }
@@ -1394,6 +1573,7 @@ function handleKeyDown(ev) {
       delete state.results[state.cursor];
       state.currentCharErrored = false;
     }
+    state.pendingEvals = state.pendingEvals.filter((job) => job.resultIdx < state.cursor);
     renderPrompt();
     highlightTargetKey();
     return;
@@ -1401,6 +1581,8 @@ function handleKeyDown(ev) {
 
   const keyInfo = KEYS[ev.code];
   if (!keyInfo) return;
+  if (state.calibMode) return;
+  if (state.mode !== 'sandbox' && state.cursor >= state.targetText.length) return;
 
   // In Anchor Drill mode, ignore the anchor key itself so holding it doesn't count as a typo
   if (state.mode === 'anchor') {
@@ -1417,6 +1599,15 @@ function handleKeyDown(ev) {
   }
 
   const now = performance.now();
+  const targetTs = now + state.settings.cameraDelayMs;
+  const previousTargetTs = state.lastKeyCameraTs;
+  // A camera frame belongs to the nearest key event, including mistyped keys.
+  // Do not let a later press contaminate an earlier press's look-ahead window.
+  if (previousTargetTs !== null) {
+    const boundary = (previousTargetTs + targetTs) / 2;
+    for (const pending of state.pendingEvals) pending.endTs = Math.min(pending.endTs, boundary);
+  }
+  state.lastKeyCameraTs = targetTs;
   const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts);
 
   // Anchor enforcement check
@@ -1444,12 +1635,15 @@ function handleKeyDown(ev) {
       resultIdx,
       resultRef,
       t0: now,
-      deadline: now + CAM_LOOKAHEAD_MS,
+      targetTs,
+      startTs: Math.max(targetTs - CAM_WINDOW_MS, previousTargetTs === null ? -Infinity : (previousTargetTs + targetTs) / 2),
+      endTs: targetTs + CAM_WINDOW_MS,
+      deadline: now + Math.max(state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS),
+      trackingRevision: tracker.revision,
     };
 
     if (tracker.isRunning) {
-      // Queue look-ahead evaluation so iPad/Iriun camera latency (~80-180ms)
-      // catches the fingertip landing on the keycap without slowing down typing.
+      // Delay only finger feedback; the key event advances practice immediately.
       state.pendingEvals.push(job);
       const preliminaryCam = { status: 'unknown', reason: 'Checking camera…' };
       updateSignalChips(preliminaryCam, timingPred);
@@ -1461,7 +1655,7 @@ function handleKeyDown(ev) {
       els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
       els.feedbackTitle.textContent =
         anchorLiftedMsg || timingPred?.message || `Pressed ${keyInfo.label}`;
-      els.feedbackMeta.textContent = 'Waiting for camera frame to verify finger…';
+      els.feedbackMeta.textContent = `Checking cached frames around this press (about ${((job.deadline - now) / 1000).toFixed(1)}s)…`;
       els.feedbackConfidence.textContent = 'Tracking…';
       return;
     }
@@ -1501,7 +1695,7 @@ function handleKeyDown(ev) {
         state.cursor = state.targetText.length;
       }
       state.currentCharErrored = false;
-      const cameraPred = tracker.isRunning
+      const cameraPred = tracker.isRunning && state.calibrated
         ? tracker.predictFingerForKey(ev.code)
         : { status: 'unknown', reason: 'Camera off' };
       updateSignalChips(cameraPred, timingPred);
@@ -1517,7 +1711,7 @@ function handleKeyDown(ev) {
     } else {
       // Wrong key: stay on the current character so the rest of the sentence never shifts out of sync
       state.currentCharErrored = true;
-      const cameraPred = tracker.isRunning
+      const cameraPred = tracker.isRunning && state.calibrated
         ? tracker.predictFingerForKey(ev.code)
         : { status: 'unknown', reason: 'Camera off' };
       updateSignalChips(cameraPred, timingPred);
@@ -1543,7 +1737,7 @@ function handleKeyDown(ev) {
         ) {
           setMode(state.mode);
         }
-      }, 700);
+      }, Math.max(320, state.settings.analysisWaitMs, state.settings.cameraDelayMs + CAM_WINDOW_MS) + 60);
     }
   }
 
@@ -1585,7 +1779,7 @@ function init() {
   els.toggleSwapHands.checked = state.settings.swapHands;
   els.toggleShowGrid.checked = state.settings.showGrid;
   syncViewControls();
-  tracker.setOrientation({
+  applyTrackerOrientation({
     mirrorX: state.settings.mirrorX,
     rotation: state.settings.rotation,
     zoom: state.settings.zoom,
@@ -1595,6 +1789,7 @@ function init() {
   });
 
   recomputeHomographies();
+  syncConfirmGridButton();
   buildKeyboardUI();
   setupCanvasInteractions();
   setMode('habits');
@@ -1608,23 +1803,65 @@ function init() {
     populateCameraList();
   });
   els.cameraSelect.addEventListener('change', handleCameraSwitch);
+  els.cameraDelay.value = String(state.settings.cameraDelayMs);
+  els.cameraDelay.addEventListener('change', () => {
+    state.settings.cameraDelayMs = Math.max(0, Math.min(1500, Number(els.cameraDelay.value) || 0));
+    els.cameraDelay.value = String(state.settings.cameraDelayMs);
+    tracker.resetTracking();
+    state.lastKeyCameraTs = null;
+    saveSettings();
+    els.cameraDelay.blur();
+  });
+  els.analysisWait.value = String(state.settings.analysisWaitMs);
+  els.analysisWait.addEventListener('change', () => {
+    state.settings.analysisWaitMs = Math.max(150, Math.min(2000, Number(els.analysisWait.value) || 300));
+    els.analysisWait.value = String(state.settings.analysisWaitMs);
+    saveSettings();
+    els.analysisWait.blur();
+  });
+  if (els.autoSyncDelayBtn) {
+    els.autoSyncDelayBtn.addEventListener('click', () => {
+      const suggested = getSuggestedDelayMs();
+      if (suggested === null) return;
+      state.settings.cameraDelayMs = suggested;
+      els.cameraDelay.value = String(suggested);
+      tracker.resetTracking();
+      state.lastKeyCameraTs = null;
+      saveSettings();
+      emitTelemetry(
+        'sync',
+        { cameraDelayMs: suggested, samples: state.arrivalDeltas.length },
+        `=== AUTO-SYNCED CAMERA DELAY: ${suggested}ms (median of ${state.arrivalDeltas.length} reaches) ===`,
+        'good'
+      );
+      els.autoSyncDelayBtn.blur();
+    });
+  }
+  els.confirmGridBtn.addEventListener('click', () => {
+    if (tracker.isRunning && state.H_imgToKey) {
+      tracker.resetTracking();
+      state.calibrated = true;
+      syncConfirmGridButton();
+    }
+    els.confirmGridBtn.blur();
+  });
 
   els.rotateBtn.addEventListener('click', () => {
     state.settings.rotation = (state.settings.rotation + 90) % 360;
-    tracker.setOrientation({ rotation: state.settings.rotation });
+    applyTrackerOrientation({ rotation: state.settings.rotation });
     syncViewControls();
     saveSettings();
     els.rotateBtn.blur();
   });
   els.toggleMirror.addEventListener('change', () => {
     state.settings.mirrorX = els.toggleMirror.checked;
-    tracker.setOrientation({ mirrorX: state.settings.mirrorX });
+    applyTrackerOrientation({ mirrorX: state.settings.mirrorX });
     saveSettings();
     els.toggleMirror.blur();
   });
   els.toggleSwapHands.addEventListener('change', () => {
     state.settings.swapHands = els.toggleSwapHands.checked;
-    tracker.setOrientation({ swapHands: state.settings.swapHands });
+    applyTrackerOrientation({ swapHands: state.settings.swapHands });
     saveSettings();
     els.toggleSwapHands.blur();
   });
@@ -1636,18 +1873,27 @@ function init() {
   els.zoomSlider.addEventListener('input', () => {
     state.settings.zoom = Number(els.zoomSlider.value);
     els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
-    tracker.setOrientation({ zoom: state.settings.zoom });
+    applyTrackerOrientation({ zoom: state.settings.zoom });
   });
   els.zoomSlider.addEventListener('change', () => {
     saveSettings();
     els.zoomSlider.blur();
+  });
+  els.zoomSlider.addEventListener('pointerup', () => {
+    els.zoomSlider.blur();
+  });
+  els.promptCard.addEventListener('click', () => {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) {
+      active.blur?.();
+    }
   });
   els.resetViewBtn.addEventListener('click', () => {
     state.settings.rotation = 0;
     state.settings.zoom = 1.0;
     state.settings.panX = 0;
     state.settings.panY = 0;
-    tracker.setOrientation({ rotation: 0, zoom: 1.0, panX: 0, panY: 0 });
+    applyTrackerOrientation({ rotation: 0, zoom: 1.0, panX: 0, panY: 0 });
     syncViewControls();
     saveSettings();
     els.resetViewBtn.blur();
@@ -1693,6 +1939,9 @@ function init() {
     state.corners = DEFAULT_CORNERS.map((p) => ({ ...p }));
     recomputeHomographies();
     saveCorners();
+    state.calibrated = false;
+    state.hasSavedCalibration = false;
+    syncConfirmGridButton();
     els.resetCornersBtn.blur();
   });
 
@@ -1754,6 +2003,60 @@ function init() {
     els.drillWeakBtn.blur();
     buildWeakKeyDrill();
   });
+
+  if (els.toggleConsoleBtn && els.debugConsolePanel) {
+    els.toggleConsoleBtn.addEventListener('click', () => {
+      els.debugConsolePanel.hidden = !els.debugConsolePanel.hidden;
+      els.toggleConsoleBtn.blur();
+    });
+  }
+  if (els.markGoodBtn) {
+    els.markGoodBtn.addEventListener('click', () => {
+      emitTelemetry(
+        'feedback',
+        {
+          verdict: 'GOOD',
+          cameraDelayMs: state.settings.cameraDelayMs,
+          analysisWaitMs: state.settings.analysisWaitMs,
+          zoom: state.settings.zoom,
+          rotation: state.settings.rotation,
+          fps: tracker.fps,
+          handsNow: tracker.lastHands.length,
+        },
+        `=== USER MARKED: GOOD (delay=${state.settings.cameraDelayMs}ms, wait=${state.settings.analysisWaitMs}ms, zoom=${state.settings.zoom.toFixed(1)}x, fps=${tracker.fps}) ===`,
+        'good'
+      );
+      els.markGoodBtn.blur();
+    });
+  }
+  if (els.markBadBtn) {
+    els.markBadBtn.addEventListener('click', () => {
+      emitTelemetry(
+        'feedback',
+        {
+          verdict: 'BAD',
+          cameraDelayMs: state.settings.cameraDelayMs,
+          analysisWaitMs: state.settings.analysisWaitMs,
+          zoom: state.settings.zoom,
+          rotation: state.settings.rotation,
+          fps: tracker.fps,
+          handsNow: tracker.lastHands.length,
+        },
+        `=== USER MARKED: BAD (delay=${state.settings.cameraDelayMs}ms, wait=${state.settings.analysisWaitMs}ms, zoom=${state.settings.zoom.toFixed(1)}x, fps=${tracker.fps}) ===`,
+        'bad'
+      );
+      els.markBadBtn.blur();
+    });
+  }
+  if (els.clearLogBtn) {
+    els.clearLogBtn.addEventListener('click', () => {
+      if (els.debugConsoleLog) els.debugConsoleLog.innerHTML = '';
+      if (typeof fetch === 'function') {
+        fetch('/api/log/clear', { method: 'POST' }).catch(() => {});
+      }
+      els.clearLogBtn.blur();
+    });
+  }
 
   els.openIpadModalBtn.addEventListener('click', () => {
     els.openIpadModalBtn.blur();
