@@ -17,9 +17,31 @@ const MIME = {
 
 const LOG_FILE = path.join(__dirname, 'session-log.jsonl');
 const STATS_FILE = path.join(__dirname, 'user-stats.json');
+const CLIPS_DIR = path.join(__dirname, 'clips');
 const MAX_LOG_BODY = 64 * 1024;
 const MAX_STATS_BODY = 256 * 1024;
+const MAX_CLIP_VIDEO_BYTES = 64 * 1024 * 1024;
+const MAX_CLIP_JSON_BYTES = 2 * 1024 * 1024;
+const SAFE_CLIP_NAME = /^[A-Za-z0-9_-]{4,64}$/;
 const EMPTY_STATS = { version: 1, updatedAt: null, byKey: {} };
+
+function readRawBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 
 function setApiCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -125,6 +147,65 @@ const server = http.createServer(async (req, res) => {
       console.log('[cleared] session-log.jsonl');
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/clip-video') {
+      const name = reqUrl.searchParams.get('name') || '';
+      if (!SAFE_CLIP_NAME.test(name)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Invalid clip name' }));
+        return;
+      }
+      const buf = await readRawBody(req, MAX_CLIP_VIDEO_BYTES);
+      await fs.mkdir(CLIPS_DIR, { recursive: true });
+      const rel = `clips/${name}.webm`;
+      await fs.writeFile(path.join(CLIPS_DIR, `${name}.webm`), buf);
+      console.log(`[saved] ${rel} (${buf.length} bytes)`);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ path: rel, bytes: buf.length }));
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/clip-keylog') {
+      const name = reqUrl.searchParams.get('name') || '';
+      if (!SAFE_CLIP_NAME.test(name)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Invalid clip name' }));
+        return;
+      }
+      const payload = await readJsonBody(req, MAX_CLIP_JSON_BYTES);
+      await fs.mkdir(CLIPS_DIR, { recursive: true });
+      const rel = `clips/${name}.json`;
+      await fs.writeFile(path.join(CLIPS_DIR, `${name}.json`), JSON.stringify(payload, null, 2), 'utf8');
+      console.log(`[saved] ${rel}`);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ path: rel }));
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/api/clips') {
+      try {
+        const entries = await fs.readdir(CLIPS_DIR);
+        const withStats = await Promise.all(
+          entries.map(async (f) => {
+            const st = await fs.stat(path.join(CLIPS_DIR, f));
+            return { name: f, path: `clips/${f}`, bytes: st.size, mtime: st.mtime.toISOString() };
+          })
+        );
+        withStats.sort((a, b) => (a.mtime < b.mtime ? 1 : -1));
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify(withStats));
+      } catch {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify([]));
+      }
       return;
     }
 

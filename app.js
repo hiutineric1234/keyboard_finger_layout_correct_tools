@@ -2675,6 +2675,47 @@ function init() {
         if (els.videoClipModal) {
           els.videoClipModal.hidden = false;
         }
+        // Auto-save .webm + synced .json into clips/ and log paths in session-log.jsonl
+        if (typeof fetch === 'function') {
+          const clipId = `clip-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+          const keylogDoc = buildAstraKeylogJson();
+          Promise.all([
+            fetch(`/api/clip-video?name=${encodeURIComponent(clipId)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': clip.mimeType || 'video/webm' },
+              body: clip.blob,
+            }),
+            fetch(`/api/clip-keylog?name=${encodeURIComponent(clipId)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(keylogDoc),
+            }),
+          ])
+            .then(([vRes, kRes]) => {
+              if (!vRes.ok || !kRes.ok) return;
+              const videoPath = `clips/${clipId}.webm`;
+              const keylogPath = `clips/${clipId}.json`;
+              if (els.clipMeta) {
+                els.clipMeta.textContent += ` · Saved to ${videoPath} + .json`;
+              }
+              emitTelemetry(
+                'clip',
+                {
+                  clipId,
+                  videoPath,
+                  keylogPath,
+                  durationMs: clip.durationMs,
+                  eventsCount: clip.events.length,
+                  includeOverlay: lastClipIncludeOverlay,
+                },
+                `=== SAVED CLIP: ${videoPath} + ${keylogPath} (${formatRelTime(clip.durationMs)}, ${clip.events.length} keys) ===`,
+                'good'
+              );
+            })
+            .catch(() => {
+              // ignore when served statically without server.mjs
+            });
+        }
       } catch (err) {
         console.error('Failed to export video clip:', err);
         setStatus(`Save clip failed: ${err?.message || 'error'}`, 'error');

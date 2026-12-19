@@ -105,7 +105,7 @@ Regression tests cover native candidate controls, Latin-mode isolation, iframe e
 In the Camera & Calibration panel, click **`Start 3m Cache`** (adjustable `1 / 2 / 3 / 5 min`) to keep a rolling **ping-pong double-buffered** `.webm` cache in browser memory (~27 MB max at 3 min / `1.2 Mbps`).
 - **`With overlay` checked:** Records the key grid, fingertip dots, and a live `REC MM:SS.cc` timestamp badge so Astra 6.3 can cross-check frames directly against the exported JSON keylog.
 - **`With overlay` unchecked:** Records clean rotated/zoomed camera video without overlays.
-- Click **`Save Clip`** to preview inline, download the playable **`.webm`**, and download the synced **Astra Keylog (`.json`)** containing `format: "fingersense-clip-v1"`, camera/calibration metadata, and every keypress with `relMs` / `relTime` relative to clip start.
+- Click **`Save Clip`** to preview inline, **automatically save** `clips/clip-<timestamp>.webm` and `clips/clip-<timestamp>.json` (gitignored) into the project folder with paths logged to `session-log.jsonl` (and listable via `GET /api/clips`), **plus** browser buttons to **`Download Video (.webm)`** and **`Download Astra Keylog (.json)`** containing `format: "fingersense-clip-v1"`, camera/calibration metadata, and every keypress with `relMs` / `relTime` relative to clip start.
 - **English letters/words only:** The number row (`1–0`) is excluded from `KEYS`, the heatmap, camera grid, and cleaned external articles so numbers and IME candidate keys never interfere with finger grading.
 
 ---
