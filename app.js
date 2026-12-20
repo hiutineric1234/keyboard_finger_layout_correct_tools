@@ -2350,6 +2350,17 @@ function attachCangjieFrame() {
   try { frameDoc = els.cangjieFrame?.contentDocument; } catch { return; }
   if (!frameDoc || frameDoc.fingerSenseAttached) return;
   frameDoc.fingerSenseAttached = true;
+  frameDoc.documentElement?.classList.add('embedded');
+  const frameMain = frameDoc.querySelector?.('main');
+  if (frameMain && typeof ResizeObserver !== 'undefined') {
+    const resize = new ResizeObserver(() => {
+      const height = Math.max(660, Math.ceil(frameMain.getBoundingClientRect().height) + 24);
+      if (els.cangjieFrame.style.height !== height + 'px') els.cangjieFrame.style.height = height + 'px';
+    });
+    resize.observe(frameMain);
+    els.cangjieFrame.addEventListener('load', () => resize.disconnect(), {once:true});
+  }
+
   frameDoc.addEventListener('cangjie-character', ev => {
     if (state.mode !== 'ime' || !ev.detail?.runId) return;
     const detail = {...ev.detail};

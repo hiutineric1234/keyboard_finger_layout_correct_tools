@@ -1648,3 +1648,15 @@ body.embed-mode .app-shell {
 }
 
 .calib-toolbar button[hidden] { display: none; }
+
+/* Chinese mode gives the exercise more width while retaining the camera. */
+.workspace:has(#imePanel:not([hidden])){grid-template-columns:minmax(300px,.72fr) minmax(0,1.28fr)}
+.ime-intro{flex:1;min-width:0}
+.ime-intro>strong{display:block;font-size:1rem;color:var(--text);margin-bottom:6px}
+.ime-help{font-size:.78rem;color:var(--text-muted);line-height:1.7}
+.ime-help summary{cursor:pointer}
+.ime-help p{margin:8px 0}
+.ime-header{align-items:center}
+.ime-session-summary{overflow-wrap:anywhere}
+#cangjieFrame{height:800px;min-height:660px;margin:4px 0}
+@media(max-width:1000px){.workspace:has(#imePanel:not([hidden])){grid-template-columns:1fr}}

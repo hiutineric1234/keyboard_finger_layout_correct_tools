@@ -100,9 +100,19 @@
       </div>
     </div>
     <progress id="progress" value="0" max="9"></progress>
-    <div class="target" id="target"></div>
-    <div class="sentence" id="sentence"></div>
-    <input id="entry" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="用倉頡輸入上方的字" placeholder="切換倉頡後按 Enter">
+    <div class="character-workspace">
+      <div class="character-reference">
+        <small class="muted">今次輸入</small>
+        <div class="target" id="target"></div>
+        <div class="sentence" id="sentence"></div>
+      </div>
+      <div class="character-input">
+        <label for="entry">倉頡輸入</label>
+        <input id="entry" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="用倉頡輸入目標字" placeholder="切換倉頡後按 Enter">
+        <p class="candidate-hint">選定中文字後自動核對</p>
+        <div class="candidate-space" aria-hidden="true"></div>
+      </div>
+    </div>
     <div><div id="status" role="status" aria-live="polite">先切換到中文倉頡；可以試打，清空輸入框後按 Enter 開始。準備期間不計時。</div></div>
     <div class="stuck-nudge" id="stuckNudge" hidden>卡住了嗎？深呼吸一下——按 Esc 先跳過保持節奏，之後弱字特訓再練！</div>
     <div class="peek-note-box" id="peekNoteBox" hidden></div>

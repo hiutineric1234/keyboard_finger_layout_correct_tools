@@ -185,3 +185,7 @@ From real iPad (Iriun) testing logged in `session-log.jsonl` (gitignored):
 ### Chinese character and finger records
 
 Use the embedded Chinese / IME trainer with a calibrated camera. Each physical key evaluation now includes the Chinese run ID, target character and character index captured at keydown. Character completion or skip records include elapsed seconds and correction count. These records are saved in the private local session log. Saving a video clip also includes these character events and key context in its synchronized JSON. The shared run ID and index allow analysis of slow characters alongside wrong-finger and unverified presses, including delayed camera evaluations after a character advances. Standalone V2 has no host camera connection. Earlier logs do not contain this character context.
+
+### Chinese practice layout
+
+Chinese mode gives more width to the exercise. The target character and sentence sit beside a left-aligned input with space below for native IME candidates. Embedded V2 hides its duplicate heading and grows with its content. Input help is collapsed above the exercise and Clear Free Input sits inside the free typing section. Windows controls the candidate window placement, so overlap can still occur with some window sizes or IME settings.
