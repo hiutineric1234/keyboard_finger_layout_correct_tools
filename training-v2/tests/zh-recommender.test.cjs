@@ -147,3 +147,72 @@ test('buildChatGptBatchPrompt and parseChatGptTuningJson handle full round-trip 
   assert.equal(recommender.parseChatGptTuningJson('not json at all'), null);
   assert.equal(recommender.parseChatGptTuningJson('{}'), null);
 });
+
+test('skip pauses timer, reveals Cangjie answer, excludes study time, and advances only after confirm', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(html.includes('id="skipAnswerBox"'));
+  assert.ok(html.includes('id="continueAfterSkipBtn"'));
+
+  const fnStart = html.indexOf('function pauseSkipAndShowAnswer(){');
+  const fnEnd = html.indexOf("document.addEventListener('keydown'", fnStart);
+  assert.ok(fnStart !== -1 && fnEnd > fnStart);
+  const fnSlice = html.slice(fnStart, fnEnd);
+
+  let fakeNow = 2000;
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, { value: '', textContent: '', disabled: false, hidden: true, className: '', focus() {} });
+    }
+    return elements.get(id);
+  };
+  let advancedSkipped = null;
+  let clockRestarts = 0;
+
+  const ctx = {
+    $: get,
+    performance: { now: () => fakeNow },
+    clearInterval() {},
+    resetInputValidation() {},
+    renderCodePreview(id, ch) { get(id).textContent = `code:${ch}`; get(id).hidden = false; },
+    lookupCangjie: (ch) => lookup(ch),
+    show(id, visible) { get(id).hidden = !visible; },
+    setStatus(msg) { get('status').textContent = msg; },
+    startPracticeClock() { clockRestarts++; },
+    advance(skipped) { advancedSkipped = skipped; ctx.index += 1; },
+    chars: ['難', '署'],
+    index: 0,
+    running: true,
+    composing: false,
+    skipPaused: false,
+    skipPausedAt: 0,
+    skipElapsedMs: 0,
+    started: 1000,
+    wordStarted: 1200,
+    timer: 1,
+    progressData: { charNotes: { '難': '廿人土' } },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fnSlice, ctx);
+
+  // Trigger skip -> must pause and show answer WITHOUT advancing yet.
+  ctx.pauseSkipAndShowAnswer();
+  assert.equal(ctx.skipPaused, true);
+  assert.equal(get('entry').disabled, true);
+  assert.equal(get('skipAnswerBox').hidden, false);
+  assert.equal(get('skipAnswerCode').textContent, 'code:難');
+  assert.equal(get('skipAnswerNote').hidden, false);
+  assert.equal(advancedSkipped, null);
+  assert.equal(ctx.index, 0);
+
+  // Wait 5000ms studying the answer, then confirm continue.
+  fakeNow = 7000;
+  ctx.confirmSkipContinue();
+  assert.equal(ctx.skipPaused, false);
+  assert.equal(ctx.started, 6000); // +5000ms shifted so study pause isn't counted
+  assert.equal(get('entry').disabled, false);
+  assert.equal(get('skipAnswerBox').hidden, true);
+  assert.equal(clockRestarts, 1);
+  assert.equal(advancedSkipped, true);
+  assert.equal(ctx.index, 1);
+});
