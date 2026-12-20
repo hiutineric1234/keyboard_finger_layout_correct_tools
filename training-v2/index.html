@@ -1649,6 +1649,12 @@ function stopBreathing(){
   show('breatheBox', false);
 }
 
+// Same-origin host reads the active target at keydown, before IME commit advances it.
+let fingerRunId = null;
+window.getCangjieFingerContext = () => running ? ({
+  runId: fingerRunId, prompt: chars.join(''), char: chars[index], index
+}) : null;
+
 function start(){
   resetInputValidation();
   chars = extractHanChars($('prompt').value);
@@ -1728,6 +1734,7 @@ function begin(){
   setStatus('慢慢拆，先求準確。');
   draw();
   started = wordStarted = performance.now();
+  fingerRunId = 'zh-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
   $('clock').textContent = '0.0 秒';
   $('wordClock').textContent = '0.0 秒';
   timer = setInterval(() => {
@@ -1823,6 +1830,12 @@ function advance(skipped){
     corrections,
     skipped
   });
+  if (typeof document !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    document.dispatchEvent(new CustomEvent('cangjie-character', {detail:{
+      ...window.getCangjieFingerContext(), ...records[records.length-1],
+      last: index === chars.length-1
+    }}));
+  }
   if(cleanHit){
     combo++;
     if(combo > maxCombo)maxCombo = combo;

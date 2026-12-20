@@ -1023,6 +1023,7 @@ function commitEvaluation(job, camPred) {
       timingStatus: job.timingPred?.status || null,
       iki: job.timingPred?.iki ?? null,
       mode: job.mode,
+      chinese: job.chinese,
     });
   }
   if (
@@ -1044,6 +1045,8 @@ function commitEvaluation(job, camPred) {
     }
   }
   const payload = {
+    mode: job.mode,
+    chinese: job.chinese,
     code: job.code,
     expected: job.keyInfo.expectedFingers,
     fusedStatus: fused.status,
@@ -2336,11 +2339,24 @@ function isChinesePracticeTarget(target) {
 
 // Same-origin embedding lets physical presses share the camera's clock while
 // V2 retains sole ownership of native IME selection and Chinese correctness.
+function getChineseFingerContext() {
+  try {
+    return state.mode === 'ime' ? els.cangjieFrame?.contentWindow?.getCangjieFingerContext?.() || null : null;
+  } catch { return null; }
+}
+
 function attachCangjieFrame() {
   let frameDoc;
   try { frameDoc = els.cangjieFrame?.contentDocument; } catch { return; }
   if (!frameDoc || frameDoc.fingerSenseAttached) return;
   frameDoc.fingerSenseAttached = true;
+  frameDoc.addEventListener('cangjie-character', ev => {
+    if (state.mode !== 'ime' || !ev.detail?.runId) return;
+    const detail = {...ev.detail};
+    emitTelemetry('chinese-character', detail,
+      'Chinese character ' + detail.char + ' (' + detail.seconds.toFixed(2) + 's)');
+    if (videoCache.active) videoCache.recordEvent({type:'chinese-character', ...detail});
+  });
   const relay = handler => ev => {
     if (state.mode !== 'ime' || !isChinesePracticeTarget(ev.target)) return;
     handler({
@@ -2540,6 +2556,7 @@ function handleKeyDown(ev) {
       timingPred,
       anchorLiftedMsg,
       mode: state.mode,
+      chinese: getChineseFingerContext(),
       promptGeneration: state.promptGeneration,
       resultIdx,
       resultRef,
