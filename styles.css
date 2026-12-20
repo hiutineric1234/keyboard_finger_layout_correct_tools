@@ -1665,3 +1665,11 @@ body.embed-mode .app-shell {
 .console-diagnostics .camera-guidance{margin:0}
 .console-diagnostics .feedback-banner{margin:0}
 @media(max-width:800px){.console-diagnostics{grid-template-columns:1fr}}
+
+.camera-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.camera-panel-content{display:flex;flex-direction:column;gap:12px;min-width:0}
+.camera-panel-content[hidden]{display:none}
+.camera-panel.is-collapsed .panel-hint{display:none}
+.camera-panel.is-collapsed .panel-header{margin:0;align-items:center}
+.workspace.camera-collapsed,
+.workspace.camera-collapsed:has(#imePanel:not([hidden])){grid-template-columns:minmax(0,1fr)}

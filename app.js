@@ -2805,8 +2805,31 @@ function syncViewControls() {
   els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
 }
 
+function initCameraPanelToggle() {
+  const button = document.getElementById('toggleCameraPanelBtn');
+  const panel = document.getElementById('cameraPanel');
+  const content = document.getElementById('cameraPanelContent');
+  const workspace = document.querySelector('.workspace');
+  function setCollapsed(collapsed) {
+    content.hidden = collapsed;
+    panel.classList.toggle('is-collapsed', collapsed);
+    workspace.classList.toggle('camera-collapsed', collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.textContent = collapsed ? 'Show Camera Panel' : 'Hide Camera Panel';
+    try { localStorage.setItem('fingersense.cameraCollapsed', String(collapsed)); } catch {}
+  }
+  let collapsed = false;
+  try { collapsed = localStorage.getItem('fingersense.cameraCollapsed') === 'true'; } catch {}
+  setCollapsed(collapsed);
+  button.addEventListener('click', () => {
+    setCollapsed(!content.hidden);
+    button.blur();
+  });
+}
+
 // Boot
 function init() {
+  initCameraPanelToggle();
   initKeyboardSizing();
   checkButton.addEventListener('click', () => {
     checkButton.blur();

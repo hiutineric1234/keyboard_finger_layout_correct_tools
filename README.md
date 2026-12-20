@@ -191,3 +191,5 @@ Use the embedded Chinese / IME trainer with a calibrated camera. Each physical k
 Chinese mode gives more width to the exercise. The target character and sentence sit beside a left-aligned input with space below for native IME candidates. Embedded V2 hides its duplicate heading and grows with its content. Input help is collapsed above the exercise and Clear Free Input sits inside the free typing section. Windows controls the candidate window placement, so overlap can still occur with some window sizes or IME settings.
 
 Finger accuracy checks and the detailed last-key prediction now appear inside Console, which starts collapsed. Open Console from the top bar to inspect or run a guided check. Logging and finger tracking continue while Console is hidden.
+
+Use **Hide Camera Panel** to collapse camera controls and preview while continuing tracking, video caching and key logging. The exercise expands to the available width. **Show Camera Panel** restores calibration controls. The collapsed preference is saved in this browser.

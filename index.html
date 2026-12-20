@@ -49,15 +49,19 @@
 
     <main class="workspace">
       <!-- Left Column: Camera & Calibration -->
-      <section class="panel camera-panel">
+      <section class="panel camera-panel" id="cameraPanel">
         <div class="panel-header">
           <div>
             <h2>Camera &amp; Key Calibration</h2>
             <p class="panel-hint">Show both full hands, including palms and wrists. For an angled camera, use <strong>Click 4 Corners</strong> to align Q, P, /, Z. Auto-Fit Hands gives a starting grid for overhead views.</p>
           </div>
-          <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
+          <div class="camera-panel-actions">
+            <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="toggleCameraPanelBtn" aria-controls="cameraPanelContent" aria-expanded="true">Hide Camera Panel</button>
+          </div>
         </div>
 
+        <div class="camera-panel-content" id="cameraPanelContent">
         <div class="controls-bar">
           <div class="camera-select-group">
             <select id="cameraSelect" aria-label="Select camera">
@@ -191,6 +195,7 @@
         <div class="calibration-footer">
           <span id="handsReadout">Hands detected: 0</span>
           <span id="delegateReadout">Model: not loaded</span>
+        </div>
         </div>
       </section>
 
