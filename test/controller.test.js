@@ -220,7 +220,10 @@ test('guided check distinguishes a requested substitution from an ordinary typin
   assert.equal(app.timers.length, 0);
   for (const [code, finger] of [['KeyP', 'R-Pinky'], ['KeyY', 'L-Index']]) {
     const { kx, ky } = keyboard.KEYS[code];
-    app.tracker.buffer = [1100, 1133].map(ts => ({ ts, hands: [{ tips: { [finger]: { kx, ky } } }] }));
+    const rival = finger === 'R-Pinky' ? 'R-Ring' : 'L-Middle';
+    app.tracker.buffer = [1100, 1133].map(ts => ({ ts, hands: [{ tips: {
+      [finger]: { kx, ky }, [rival]: { kx: kx - 1, ky },
+    } }] }));
     app.press(code);
     app.timers.shift().fn();
   }
@@ -334,7 +337,7 @@ test('backspacing a wrong-finger (yellow) key and retyping with the right finger
   app.press('KeyC');
   app.tracker.buffer = [1033, 1066, 1100].map((ts) => ({
     ts,
-    hands: [{ hand: 'Left', tips: { 'L-Index': { kx, ky } } }],
+    hands: [{ hand: 'Left', tips: { 'L-Index': { kx, ky }, 'L-Middle': { kx: kx - 1, ky } } }],
   }));
   app.at(1300);
   app.resolvePendingEvals(1300);
@@ -352,7 +355,7 @@ test('backspacing a wrong-finger (yellow) key and retyping with the right finger
   app.press('KeyC');
   app.tracker.buffer = [1433, 1466, 1500].map((ts) => ({
     ts,
-    hands: [{ hand: 'Left', tips: { 'L-Middle': { kx, ky } } }],
+    hands: [{ hand: 'Left', tips: { 'L-Middle': { kx, ky }, 'L-Index': { kx: kx + 1, ky } } }],
   }));
   app.at(1700);
   app.resolvePendingEvals(1700);
