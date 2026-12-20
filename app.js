@@ -191,7 +191,7 @@ const els = {
 const ctx = els.canvas.getContext('2d');
 const tracker = new HandTracker();
 const timing = new TimingAnalyzer();
-const videoCache = new VideoCacheRecorder({ maxDurationMs: 180_000 });
+const videoCache = new VideoCacheRecorder({ maxDurationMs: 180_000, nowFn: () => performance.now() });
 let videoCacheStream = null;
 let videoCacheUiTimer = null;
 let lastClip = null;
@@ -1009,21 +1009,16 @@ function commitEvaluation(job, camPred) {
   }
 
   const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
-  if (videoCache.active) {
-    videoCache.recordEvent({
-      code: job.code,
-      key: job.keyInfo.label,
-      expectedFingers: job.keyInfo.expectedFingers,
+  for (const record of job.clipRecords || []) {
+    Object.assign(record, {
+      verdictDelayMs: Math.round(performance.now() - job.t0),
+      evidence: camPred.evidence ?? null,
       predictedFinger: camPred.predictedFinger || null,
       status: fused.status,
       camStatus: camPred.status,
       confidence: camPred.confidence ?? null,
       distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
       reason: camPred.reason || null,
-      timingStatus: job.timingPred?.status || null,
-      iki: job.timingPred?.iki ?? null,
-      mode: job.mode,
-      chinese: job.chinese,
     });
   }
   if (
@@ -1052,6 +1047,7 @@ function commitEvaluation(job, camPred) {
     fusedStatus: fused.status,
     camStatus: camPred.status,
     predictedFinger: camPred.predictedFinger || null,
+    evidence: camPred.evidence ?? null,
     confidence: camPred.confidence ?? null,
     distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
     reason: camPred.reason || null,
@@ -1154,7 +1150,7 @@ function drawScene(frame) {
 
   // Draw crisp REC timer badge when recording with overlay so Astra 6.3 can sync frames to JSON relTime
   if (videoCache.active && els.videoCacheOverlay?.checked) {
-    const label = `● REC ${formatRelTime(videoCache.getPrimaryElapsedMs())}`;
+    const label = `● REC ${formatRelTime(videoCache.getSessionElapsedMs())}`;
     ctx.save();
     ctx.font = 'bold 13px Consolas, monospace';
     const textW = ctx.measureText(label).width;
@@ -2584,6 +2580,16 @@ function handleKeyDown(ev) {
       ...extra,
     };
 
+    // Keep keydown order even when an IME commit precedes the camera verdict.
+    if (videoCache.active) {
+      job.clipRecords = videoCache.recordEvent({
+        code: job.code, key: keyInfo.label, expectedFingers: keyInfo.expectedFingers,
+        mode: job.mode, chinese: job.chinese, timingStatus: timingPred?.status ?? null,
+        iki: timingPred?.iki ?? null, cameraDelayMs: Math.round(targetTs - now),
+        predictedFinger: null, status: 'unknown', camStatus: 'unknown',
+        reason: 'No completed evaluation at export',
+      }, now);
+    }
     if (tracker.isRunning) {
       // Delay only finger feedback; the key event advances practice immediately.
       state.pendingEvals.push(job);
@@ -2762,7 +2768,9 @@ function buildAstraKeylogJson() {
   if (!lastClip) return null;
   return {
     format: 'fingersense-clip-v1',
-    note: 'Synced keypress events for Astra 6.3 / video-analysis models. Each event relMs / relTime aligns to the start of the exported .webm clip.',
+    note: 'Times are relative to clip start. Add cameraDelayMs to keydown relMs to estimate the corresponding video frame. Add overlayStartMs for the REC clock.',
+    timestampBasis: 'keydown',
+    overlayStartMs: lastClip.overlayStartMs,
     exportedAt: new Date().toISOString(),
     durationMs: lastClip.durationMs,
     durationText: formatRelTime(lastClip.durationMs),

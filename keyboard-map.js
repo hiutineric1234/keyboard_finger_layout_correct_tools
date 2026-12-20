@@ -361,8 +361,12 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
       }
     }
     if (distances.size === 0) continue;
-    const winner = [...distances].sort((a, b) => a[1] - b[1])[0][0];
-    frames.push({ weight, winner });
+    const ordered = [...distances].sort((a, b) => a[1] - b[1]);
+    const [winner, nearest] = ordered[0];
+    const equivalent = (id) => code === 'Space' && key.expectedFingers.includes(id);
+    const rival = ordered.find(([id]) => id !== winner && !(equivalent(winner) && equivalent(id)));
+    const lead = rival ? rival[1] - nearest : Infinity;
+    frames.push({ weight, winner, nearest, lead });
     for (const [fingerId, distance] of distances) {
       if (!byFinger.has(fingerId)) byFinger.set(fingerId, []);
       byFinger.get(fingerId).push({ distance, weight });
@@ -401,19 +405,24 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   const second = ranked.find((r) => r !== closest &&
     !(isCorrect && key.expectedFingers.includes(r.fingerId)));
   const margin = second ? second.distance - closest.distance : 0.8;
-  const support = frames.reduce((sum, f) => sum + (
-    f.winner === closest.fingerId || (isCorrect && key.expectedFingers.includes(f.winner))
-      ? f.weight : 0), 0) / totalWeight;
+  const votes = frames.filter(f => f.winner === closest.fingerId ||
+    (isCorrect && key.expectedFingers.includes(f.winner)));
+  const support = votes.reduce((sum, f) => sum + f.weight, 0) / totalWeight;
+  // A heavily weighted frame can win even when its only neighbour disagrees.
+  // Require two clear, nearby wins for either verdict, including substitutions.
+  const clearVotes = votes.filter(f => f.nearest <= Math.min(maxDistance, 0.75) && f.lead >= 0.1);
+  const evidence = { frames: frames.length, clearVotes: clearVotes.length };
   const proximityScore = Math.max(0, Math.min(1, 1 - closest.distance / maxDistance));
   const marginScore = Math.max(0, Math.min(1, margin / 0.8));
   const confidence = Math.round(
     Math.min(0.99, proximityScore * 0.55 + marginScore * 0.2 + support * 0.25) * 100
   );
 
-  if (closest.observations < 2 || margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
+  if (clearVotes.length < 2 || closest.observations < 2 || margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
     return {
       status: 'unknown',
       reason: 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',
+      evidence,
       confidence,
     };
   }
@@ -421,6 +430,7 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   return {
     status: isCorrect ? 'correct' : 'wrong',
     predictedFinger: closest.fingerId,
+    evidence,
     expectedFingers: key.expectedFingers,
     distance: closest.distance,
     confidence,

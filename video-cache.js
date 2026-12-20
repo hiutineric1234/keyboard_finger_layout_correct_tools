@@ -82,6 +82,7 @@ export class VideoCacheRecorder {
     this.stream = stream;
     this.mimeType = pickSupportedMimeType(RecorderClass);
     this.active = true;
+    this.sessionStart = this.nowFn();
     this._openSlot();
 
     if (typeof setInterval === 'function') {
@@ -167,18 +168,21 @@ export class VideoCacheRecorder {
   /**
    * Attach a timestamped keypress/verdict event to every active recording slot.
    */
-  recordEvent(evt) {
-    if (!this.active || this.slots.length === 0) return;
-    const now = this.nowFn();
+  recordEvent(evt, eventTs = this.nowFn()) {
+    const records = [];
+    if (!this.active) return records;
     for (const slot of this.slots) {
-      if (slot.retired) continue;
-      const relMs = Math.max(0, Math.round(now - slot.startedAt));
-      slot.events.push({
+      if (slot.retired || eventTs < slot.startedAt) continue;
+      const relMs = Math.round(eventTs - slot.startedAt);
+      const record = {
         ...evt,
         relMs,
         relTime: formatRelTime(relMs),
-      });
+      };
+      slot.events.push(record);
+      records.push(record);
     }
+    return records;
   }
 
   getStatus() {
@@ -205,9 +209,9 @@ export class VideoCacheRecorder {
     };
   }
 
-  getPrimaryElapsedMs() {
+  getSessionElapsedMs() {
     if (!this.active || this.slots.length === 0) return 0;
-    return Math.max(0, this.nowFn() - this.slots[0].startedAt);
+    return Math.max(0, this.nowFn() - this.sessionStart);
   }
 
   /**
@@ -223,6 +227,8 @@ export class VideoCacheRecorder {
     try {
       const target = this.slots.shift();
       const endTs = this.nowFn();
+      // Freeze any pending grades at the cut, even during async recorder flush.
+      const events = target.events.map(event => ({ ...event }));
 
       // Guarantee a live replacement slot continues caching while flushing
       if (this.active && this.slots.length === 0) {
@@ -255,7 +261,8 @@ export class VideoCacheRecorder {
         startedAt: target.startedAt,
         durationMs,
         approxBytes: blob?.size ?? target.approxBytes,
-        events: [...target.events],
+        overlayStartMs: Math.round(target.startedAt - this.sessionStart),
+        events,
       };
 
       target.chunks = [];

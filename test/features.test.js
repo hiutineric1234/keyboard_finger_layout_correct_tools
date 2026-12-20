@@ -196,8 +196,14 @@ test('VideoCacheRecorder ping-pong buffer stays bounded and exports valid clip +
 
     // Export returns a valid Blob + events while keeping recording active
     fakeNow = 295_000;
-    cache.recordEvent({ code: 'KeyP', status: 'correct' });
-    const clip = await cache.exportClip();
+    const pending = cache.recordEvent({ code: 'KeyP', status: 'unknown' });
+    const exporting = cache.exportClip();
+    for (const event of pending) event.status = 'correct';
+    const clip = await exporting;
+    assert.equal(clip.events[0].status, 'unknown');
+    assert.equal(cache.slots[0].events[0].status, 'correct');
+    assert.equal(clip.overlayStartMs, 90_000);
+    assert.equal(cache.getSessionElapsedMs(), clip.overlayStartMs + clip.durationMs);
     assert.ok(clip && clip.blob && clip.blob.size > 0);
     assert.equal(clip.durationMs, 105_000);
     assert.equal(clip.events.length, 1);

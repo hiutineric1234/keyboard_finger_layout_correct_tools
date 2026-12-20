@@ -51,7 +51,7 @@ function controller(mode = 'sandbox', prompt = null) {
     setTimeout: (fn, wait) => timers.push({ fn, wait }),
   });
   vm.runInContext(source, context);
-  const app = vm.runInContext('({ state, tracker, toggleCheck, checkResults, setMode, setLettersOnly, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
+  const app = vm.runInContext('({ state, tracker, videoCache, toggleCheck, checkResults, setMode, setLettersOnly, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
   app.setMode(mode, prompt);
   app.state.calibrated = true;
   app.tracker.stream = { active: true };
@@ -175,6 +175,28 @@ test('backspace cancels pending scoring and a grid change cannot score an old pr
   app.at(2100);
   app.resolvePendingEvals(2100);
   assert.equal(app.state.fingerEvaluated, 0);
+});
+
+test('clip uses keydown time in each slot even if the verdict arrives after a character event', () => {
+  const app = controller();
+  const cache = app.videoCache;
+  cache.active = true;
+  cache.slots = [500, 950].map(startedAt => ({ startedAt, events: [] }));
+  app.press('KeyF');
+  app.at(1010);
+  cache.recordEvent({type: 'chinese-character'});
+  app.tracker.buffer = samples();
+  app.at(1300);
+  app.resolvePendingEvals(1300);
+  for (const slot of cache.slots) {
+    const [press, commit] = slot.events;
+    assert.equal(press.code, 'KeyF');
+    assert.equal(press.relMs, 1000 - slot.startedAt);
+    assert.equal(commit.relMs - press.relMs, 10);
+    assert.equal(press.verdictDelayMs, 300);
+    assert.equal(press.camStatus, 'correct');
+    assert.equal(press.evidence.clearVotes, 2);
+  }
 });
 
 test('prompt completion waits for the final cached evaluation', () => {

@@ -12,6 +12,19 @@ function frame(ts, points) {
 }
 const correct = { 'L-Index': [3.25, 1], 'L-Middle': [2.25, 1] };
 
+test('a high-weight frame cannot settle a split vote or a near tie', () => {
+  const other = { 'L-Middle': [3.25, 1], 'L-Index': [4.25, 1] };
+  const tie = { 'L-Index': [3.25, 1], 'L-Middle': [3.29, 1] };
+  for (const [first, second] of [[other, correct], [correct, other], [correct, tie]]) {
+    const result = evaluateFingerMatch('KeyF', [frame(0, first), frame(60, second)], {targetTs: 0});
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.evidence.clearVotes, 1);
+  }
+  const result = evaluateFingerMatch('KeyF', [frame(0, other), frame(33, other), frame(60, correct)], {targetTs: 0});
+  assert.equal(result.status, 'wrong');
+  assert.equal(result.evidence.clearVotes, 2);
+});
+
 test('several nearby samples identify the actual finger, including a wrong finger', () => {
   assert.equal(evaluateFingerMatch('KeyF', [frame(0, correct), frame(33, correct)]).status, 'correct');
   const wrong = { 'L-Middle': [3.25, 1], 'L-Index': [4.25, 1] };
