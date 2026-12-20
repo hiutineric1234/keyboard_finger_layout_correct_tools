@@ -193,3 +193,5 @@ Chinese mode gives more width to the exercise. The target character and sentence
 Finger accuracy checks and the detailed last-key prediction now appear inside Console, which starts collapsed. Open Console from the top bar to inspect or run a guided check. Logging and finger tracking continue while Console is hidden.
 
 Use **Hide Camera Panel** to collapse camera controls and preview while continuing tracking, video caching and key logging. The exercise expands to the available width. **Show Camera Panel** restores calibration controls. The collapsed preference is saved in this browser.
+
+Chinese result cards now show camera finger status per character. Wrong-finger text names the physical key, observed finger and expected finger. Unverified presses and absent camera data remain explicitly unconfirmed. Late camera results update the matching card using the round ID and character index. Card background colors continue to represent typing time. Finger summaries are available for new embedded rounds in the current page session; older result records do not include them.

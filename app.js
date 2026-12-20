@@ -1080,6 +1080,9 @@ function commitEvaluation(job, camPred) {
   const lineClass =
     fused.status === 'correct' ? 'ok' : fused.status === 'wrong' || fused.status === 'suspicious' ? 'warn' : 'unknown';
   emitTelemetry('eval', payload, lineText, lineClass);
+  if (job.chinese) {
+    try { els.cangjieFrame?.contentWindow?.recordCangjieFinger?.(payload); } catch {}
+  }
 
   renderPrompt();
   updateMetrics();

@@ -156,6 +156,7 @@
       <span class="badge" id="earnedXp"></span>
       <div id="rewardMilestones" class="reward-milestones" hidden></div>
     </div>
+    <p class="muted result-guide">卡片底色代表用時快慢；下方文字顯示鏡頭指法判斷。未確認的按鍵不算指法正確。</p>
     <div id="resultSentence" class="heatmap" aria-label="逐字用時熱度圖"></div>
     <div class="heatmap-legend" id="heatmapLegend">
       <span><i class="dot fast"></i>較快（≤0.8倍均速且零修正）</span>
@@ -1665,6 +1666,50 @@ window.getCangjieFingerContext = () => running ? ({
   runId: fingerRunId, prompt: chars.join(''), char: chars[index], index
 }) : null;
 
+let fingerResults = new Map();
+function fingerSummary(samples = []) {
+  const names = {'L-Pinky':'左尾指','L-Ring':'左無名指','L-Middle':'左中指',
+    'L-Index':'左食指','L-Thumb':'左拇指','R-Pinky':'右尾指','R-Ring':'右無名指',
+    'R-Middle':'右中指','R-Index':'右食指','R-Thumb':'右拇指'};
+  const wrong = samples.filter(p => p.camStatus === 'wrong');
+  const unknown = samples.filter(p => p.camStatus !== 'correct' && p.camStatus !== 'wrong');
+  if (wrong.length) {
+    const details = [...new Set(wrong.map(p => {
+      const key = p.code === 'Space' ? '空白鍵' : p.code.replace(/^Key/, '');
+      return key + ' 用了' + (names[p.predictedFinger] || '其他手指') +
+        '，應用' + (p.expected || []).map(f => names[f] || f).join('或');
+    }))];
+    return {status:'wrong', text:'錯指：' + details.join('；') +
+      (unknown.length ? '；另有 ' + unknown.length + ' 次未確認' : '')};
+  }
+  if (!samples.length) return {status:'unknown',text:'指法未有紀錄'};
+  if (unknown.length) return {status:'unknown',text:'指法未完全確認（' + unknown.length + ' 次）'};
+  return {status:'correct',text:'指法符合（' + samples.length + ' 鍵）'};
+}
+
+function paintFingerBadge(tile, runId, idx) {
+  let badge = tile.querySelector('.tile-finger');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'tile-finger';
+    tile.append(badge);
+  }
+  const summary = fingerSummary(runId === fingerRunId ? fingerResults.get(idx) : []);
+  badge.textContent = summary.text;
+  badge.dataset.status = summary.status;
+}
+window.recordCangjieFinger = payload => {
+  if (!payload.chinese || payload.chinese.runId !== fingerRunId) return;
+  const idx = payload.chinese.index;
+  const samples = fingerResults.get(idx) || [];
+  if (samples.length < 10000) samples.push(payload);
+  fingerResults.set(idx, samples);
+  document.querySelectorAll('#resultSentence .tile').forEach(tile => {
+    if (tile.dataset.fingerRun === fingerRunId && Number(tile.dataset.fingerIndex) === idx)
+      paintFingerBadge(tile, fingerRunId, idx);
+  });
+};
+
 function start(){
   resetInputValidation();
   chars = extractHanChars($('prompt').value);
@@ -1744,6 +1789,7 @@ function begin(){
   setStatus('慢慢拆，先求準確。');
   draw();
   started = wordStarted = performance.now();
+  fingerResults = new Map();
   fingerRunId = 'zh-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
   $('clock').textContent = '0.0 秒';
   $('wordClock').textContent = '0.0 秒';
@@ -1841,6 +1887,7 @@ function advance(skipped){
     skipped
   });
   if (typeof document !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    records[records.length-1].fingerRunId = fingerRunId;
     document.dispatchEvent(new CustomEvent('cangjie-character', {detail:{
       ...window.getCangjieFingerContext(), ...records[records.length-1],
       last: index === chars.length-1
@@ -1898,7 +1945,7 @@ function openResultNoteEditor(ch){
 }
 
 function renderHeatmap(runRecords, avgSec){
-  $('resultSentence').replaceChildren(...runRecords.map(r => {
+  $('resultSentence').replaceChildren(...runRecords.map((r, idx) => {
     const tile = document.createElement('button');
     tile.type = 'button';
     let cls = 'tile ';
@@ -1933,6 +1980,9 @@ function renderHeatmap(runRecords, avgSec){
     tm.textContent = r.skipped ? '跳過' : r.seconds.toFixed(1) + 's';
 
     tile.append(ch, tm);
+    tile.dataset.fingerRun = r.fingerRunId || '';
+    tile.dataset.fingerIndex = String(idx);
+    paintFingerBadge(tile, r.fingerRunId, idx);
     if(r.corrections > 0){
       const err = document.createElement('span');
       err.className = 'tile-err';

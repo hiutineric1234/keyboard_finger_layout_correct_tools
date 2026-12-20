@@ -358,3 +358,9 @@ main{padding:16px 12px}
   .character-input{padding:8px}
   .character-input #entry{font-size:20px;padding:10px 6px}
 }
+
+.result-guide{font-size:12px;line-height:1.7;margin:12px 0 4px}
+.tile-finger{display:block;font-size:12px;line-height:1.6;max-width:190px;text-align:left;white-space:normal;overflow-wrap:anywhere;margin-top:4px}
+.tile-finger[data-status="correct"]{color:var(--ok)}
+.tile-finger[data-status="wrong"]{color:var(--err)}
+.tile-finger[data-status="unknown"]{color:var(--muted)}
