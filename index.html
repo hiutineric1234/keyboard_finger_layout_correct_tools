@@ -38,7 +38,7 @@
 
       <div class="topbar-actions">
         <a class="btn btn-secondary" href="./training-v2/index.html" lang="zh-Hant">倉頡逐字練習 V2</a>
-        <button type="button" class="btn btn-ghost btn-sm" id="toggleConsoleBtn">
+        <button type="button" class="btn btn-ghost btn-sm" id="toggleConsoleBtn" aria-controls="debugConsolePanel" aria-expanded="false">
           Console
         </button>
         <button type="button" class="btn btn-secondary" id="openIpadModalBtn">
@@ -216,28 +216,6 @@
           </div>
         </div>
 
-        <div class="camera-guidance">
-          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
-          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
-          <div id="checkResults"></div>
-          <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
-        </div>
-        <!-- Live Last-Keystroke Prediction Banner -->
-        <div class="feedback-banner" id="feedbackBanner" data-status="idle">
-          <div class="feedback-key" id="feedbackKey">—</div>
-          <div class="feedback-details">
-            <div class="feedback-title" id="feedbackTitle">Start typing to see live finger prediction</div>
-            <div class="feedback-meta" id="feedbackMeta">
-              Combines webcam hand tracking + keystroke delay/overlap analysis automatically.
-            </div>
-            <div class="signal-pills">
-              <span class="signal-chip" id="signalCamera" data-state="idle">Camera: Off</span>
-              <span class="signal-chip" id="signalTiming" data-state="idle">Timing: Ready</span>
-            </div>
-          </div>
-          <div class="feedback-badge" id="feedbackConfidence">Ready</div>
-        </div>
-
         <!-- Typing Prompt / Live Tape -->
         <div class="prompt-card" id="promptCard" tabindex="0">
           <div class="prompt-header">
@@ -352,7 +330,7 @@
     </main>
 
     <!-- Live Telemetry Console -->
-    <section class="panel console-panel" id="debugConsolePanel">
+    <section class="panel console-panel" id="debugConsolePanel" hidden>
       <div class="console-header">
         <div>
           <h3>Live Telemetry Console <span class="muted">(saved to <code>session-log.jsonl</code>)</span></h3>
@@ -362,6 +340,30 @@
           <button type="button" class="btn btn-sm btn-bad" id="markBadBtn">Mark BAD ✗</button>
           <button type="button" class="btn btn-ghost btn-sm" id="clearLogBtn">Clear Log</button>
         </div>
+      </div>
+      <div class="console-diagnostics">
+        <div class="camera-guidance">
+          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
+          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
+          <div id="checkResults"></div>
+          <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
+        </div>
+        <!-- Live Last-Keystroke Prediction Banner -->
+        <div class="feedback-banner" id="feedbackBanner" data-status="idle">
+          <div class="feedback-key" id="feedbackKey">—</div>
+          <div class="feedback-details">
+            <div class="feedback-title" id="feedbackTitle">Start typing to see live finger prediction</div>
+            <div class="feedback-meta" id="feedbackMeta">
+              Combines webcam hand tracking + keystroke delay/overlap analysis automatically.
+            </div>
+            <div class="signal-pills">
+              <span class="signal-chip" id="signalCamera" data-state="idle">Camera: Off</span>
+              <span class="signal-chip" id="signalTiming" data-state="idle">Timing: Ready</span>
+            </div>
+          </div>
+          <div class="feedback-badge" id="feedbackConfidence">Ready</div>
+        </div>
+
       </div>
       <div class="console-log" id="debugConsoleLog" role="log" aria-live="off">
         <div class="log-line unknown">Ready — type a few words, then click Mark GOOD or Mark BAD (or tell me in chat) so we can analyze real frame timing and distances.</div>

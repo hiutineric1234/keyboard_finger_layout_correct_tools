@@ -1660,3 +1660,8 @@ body.embed-mode .app-shell {
 .ime-session-summary{overflow-wrap:anywhere}
 #cangjieFrame{height:800px;min-height:660px;margin:4px 0}
 @media(max-width:1000px){.workspace:has(#imePanel:not([hidden])){grid-template-columns:1fr}}
+
+.console-diagnostics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.console-diagnostics .camera-guidance{margin:0}
+.console-diagnostics .feedback-banner{margin:0}
+@media(max-width:800px){.console-diagnostics{grid-template-columns:1fr}}

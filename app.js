@@ -3179,6 +3179,8 @@ function init() {
   if (els.toggleConsoleBtn && els.debugConsolePanel) {
     els.toggleConsoleBtn.addEventListener('click', () => {
       els.debugConsolePanel.hidden = !els.debugConsolePanel.hidden;
+      els.toggleConsoleBtn.setAttribute('aria-expanded', String(!els.debugConsolePanel.hidden));
+      if (!els.debugConsolePanel.hidden) els.debugConsolePanel.scrollIntoView({behavior:'smooth', block:'start'});
       els.toggleConsoleBtn.blur();
     });
   }
