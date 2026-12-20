@@ -594,96 +594,8 @@
     };
   }
 
-  const FIVE_COLOR_PALETTE = ['#f87171', '#fbbf24', '#4ade80', '#38bdf8', '#c084fc'];
-
-  function distributeIndices(indices, colorOffset, colorCount) {
-    const out = [];
-    if (colorCount <= 1 || indices.length === 0) {
-      for (const idx of indices) out.push([idx, colorOffset]);
-      return out;
-    }
-    for (let i = 0; i < indices.length; i++) {
-      const bucket = Math.min(colorCount - 1, Math.floor((i * colorCount) / indices.length));
-      out.push([indices[i], colorOffset + bucket]);
-    }
-    return out;
-  }
-
-  /**
-   * Assign each stroke index (0..strokeCount-1) to a 0-based Five-Color Cangjie
-   * palette index (0..4) matching the 1st–5th code positions.
-   */
-  function assignFiveColorStrokes(strokeCount, radStrokes, codeLength) {
-    const n = Math.max(0, Math.floor(Number(strokeCount) || 0));
-    if (n === 0) return [];
-    const colors = clamp(Math.floor(Number(codeLength) || 1), 1, 5);
-    if (colors <= 1) return new Array(n).fill(0);
-
-    const radSet = new Set();
-    if (Array.isArray(radStrokes)) {
-      for (const r of radStrokes) {
-        if (Number.isInteger(r) && r >= 0 && r < n) radSet.add(r);
-      }
-    }
-
-    const result = new Array(n).fill(0);
-    if (radSet.size > 0 && radSet.size < n) {
-      const radIndices = [];
-      const bodyIndices = [];
-      for (let i = 0; i < n; i++) {
-        if (radSet.has(i)) radIndices.push(i);
-        else bodyIndices.push(i);
-      }
-      const radIsFirst = radIndices[0] <= bodyIndices[0];
-      const head = radIsFirst ? radIndices : bodyIndices;
-      const tail = radIsFirst ? bodyIndices : radIndices;
-
-      const headColors =
-        colors >= 3 && head.length >= 2 && head.length / n >= 0.34 ? 2 : 1;
-      const tailColors = Math.max(1, colors - headColors);
-
-      for (const [idx, c] of distributeIndices(head, 0, headColors)) {
-        result[idx] = Math.min(4, c);
-      }
-      for (const [idx, c] of distributeIndices(tail, headColors, tailColors)) {
-        result[idx] = Math.min(4, c);
-      }
-      return result;
-    }
-
-    for (let i = 0; i < n; i++) {
-      result[i] = Math.min(4, Math.floor((i * colors) / n));
-    }
-    return result;
-  }
-
-  /**
-   * Build an inline SVG Five-Color stroke breakdown diagram with a subtle 田字格 guide.
-   */
-  function buildFiveColorSvgMarkup(strokeData, code) {
-    const strokes = strokeData && Array.isArray(strokeData.strokes) ? strokeData.strokes : [];
-    if (strokes.length === 0) return '';
-    const colorIdx = assignFiveColorStrokes(
-      strokes.length,
-      strokeData.radStrokes,
-      String(code || '').length || 1
-    );
-    const paths = strokes
-      .map((d, i) => {
-        const safeD = String(d || '').replace(/"/g, '&quot;');
-        const fill = FIVE_COLOR_PALETTE[colorIdx[i]] || FIVE_COLOR_PALETTE[0];
-        return `<path d="${safeD}" fill="${fill}" />`;
-      })
-      .join('');
-    return [
-      '<svg class="fivecolor-svg" viewBox="0 0 1024 1024" role="img" aria-label="五色拆碼示意圖">',
-      '<rect x="24" y="24" width="976" height="976" rx="48" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="18" />',
-      '<line x1="512" y1="24" x2="512" y2="1000" stroke="rgba(148,163,184,0.18)" stroke-width="12" stroke-dasharray="28 24" />',
-      '<line x1="24" y1="512" x2="1000" y2="512" stroke="rgba(148,163,184,0.18)" stroke-width="12" stroke-dasharray="28 24" />',
-      `<g transform="scale(1, -1) translate(0, -900)">${paths}</g>`,
-      '</svg>',
-    ].join('');
-  }
+  // Standard 五色字 order: 1 Red → 2 Blue → 3 Green → 4 Orange → 5 Purple
+  const FIVE_COLOR_PALETTE = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7'];
 
   function buildFiveColorUrl(ch) {
     return 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch || '');
@@ -700,8 +612,6 @@
     recommendChineseArticles,
     buildChatGptBatchPrompt,
     parseChatGptTuningJson,
-    assignFiveColorStrokes,
-    buildFiveColorSvgMarkup,
     buildFiveColorUrl,
   };
 });

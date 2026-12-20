@@ -148,37 +148,31 @@ test('buildChatGptBatchPrompt and parseChatGptTuningJson handle full round-trip 
   assert.equal(recommender.parseChatGptTuningJson('{}'), null);
 });
 
-test('assignFiveColorStrokes and buildFiveColorSvgMarkup produce valid 5-color SVG stroke diagrams', () => {
-  // 1-code char -> all color index 0
-  assert.deepEqual([...recommender.assignFiveColorStrokes(4, [0, 1], 1)], [0, 0, 0, 0]);
-
-  // Radical-split 5-code char (like 輸: 16 strokes, radical strokes 0..6)
-  const radColors = [...recommender.assignFiveColorStrokes(16, [0, 1, 2, 3, 4, 5, 6], 5)];
-  assert.equal(radColors.length, 16);
-  assert.ok(radColors.every((c) => c >= 0 && c <= 4));
-  assert.equal(new Set(radColors).size, 5);
-
-  // Fallback without radStrokes distributes across sequential stroke buckets
-  const seqColors = [...recommender.assignFiveColorStrokes(10, null, 5)];
-  assert.deepEqual(seqColors, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
-
-  const svg = recommender.buildFiveColorSvgMarkup({
-    strokes: ['M0 0 L10 10', 'M10 0 L0 10', 'M5 0 L5 10'],
-    radStrokes: [0],
-  }, 'abc');
-  assert.match(svg, /^<svg class="fivecolor-svg"/);
-  assert.equal((svg.match(/<path /g) || []).length, 3);
-  assert.ok(svg.includes(recommender.FIVE_COLOR_PALETTE[0]));
-  assert.ok(svg.includes(recommender.FIVE_COLOR_PALETTE[1]));
-  assert.equal(recommender.buildFiveColorSvgMarkup({ strokes: [] }, 'abc'), '');
-  assert.match(recommender.buildFiveColorUrl('難'), /^https:\/\/cangjieking\.com\//);
+test('cangjie-dict.js matches exact Windows built-in Microsoft Cangjie 3 codes for ACO characters', () => {
+  const expectedWinCj3 = {
+    '遵': 'ytwi', '電': 'mbwu', '開': 'anmt', '急': 'nsp', '條': 'olod',
+    '務': 'nhoks', '產': 'yhhqm', '廣': 'itmc', '考': 'jkys', '屬': 'syyi',
+    '修': 'oloh', '圖': 'wryw', '界': 'woll', '雨': 'mlby', '送': 'ytk',
+    '號': 'rsypu', '誤': 'yrrvk', '致': 'mgok', '紀': 'vfsu', '負': 'nbuc',
+    '樓': 'dlwv', '隊': 'nltpo', '海': 'eowy', '於': 'ysoy', '微': 'houuk',
+    '認': 'yrsip',
+  };
+  for (const [ch, want] of Object.entries(expectedWinCj3)) {
+    assert.equal(lookup(ch), want, `Windows CJ3 mismatch for ${ch}: got ${lookup(ch)}, want ${want}`);
+  }
+  assert.deepEqual(
+    [...recommender.FIVE_COLOR_PALETTE],
+    ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7']
+  );
+  assert.match(recommender.buildFiveColorUrl('遵'), /^https:\/\/cangjieking\.com\//);
 });
 
-test('skip pauses timer, renders inline five-color diagram & key highlights without redirecting', () => {
+test('skip pauses timer, renders neutral tile & code chips, highlights keys, and respects autoOpenFiveColor', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.ok(html.includes('id="skipAnswerBox"'));
-  assert.ok(html.includes('id="skipFiveColorStage"'));
+  assert.ok(html.includes('id="skipCharTile"'));
   assert.ok(html.includes('id="continueAfterSkipBtn"'));
+  assert.ok(html.includes('data-pref="autoOpenFiveColor"'));
 
   const fnStart = html.indexOf('function pauseSkipAndShowAnswer(){');
   const fnEnd = html.indexOf("document.addEventListener('keydown'", fnStart);
@@ -195,22 +189,20 @@ test('skip pauses timer, renders inline five-color diagram & key highlights with
   };
   let advancedSkipped = null;
   let clockRestarts = 0;
-  let renderedInline = null;
   let highlightedCode = null;
   let clearedKeys = 0;
-  let openedUrls = 0;
+  const opened = [];
 
   const ctx = {
     $: get,
     window: {
       ZhRecommender: recommender,
-      open() { openedUrls++; },
+      open(url, name) { opened.push({ url, name }); return { focus() {} }; },
     },
     performance: { now: () => fakeNow },
     clearInterval() {},
     resetInputValidation() {},
     renderCodePreview(id, ch) { get(id).textContent = `code:${ch}`; get(id).hidden = false; },
-    renderInlineFiveColor(ch, code) { renderedInline = { ch, code }; },
     highlightPracticeAnswerKeys(code) { highlightedCode = code; },
     clearPracticeAnswerKeys() { clearedKeys++; },
     lookupCangjie: (ch) => lookup(ch),
@@ -218,7 +210,7 @@ test('skip pauses timer, renders inline five-color diagram & key highlights with
     setStatus(msg) { get('status').textContent = msg; },
     startPracticeClock() { clockRestarts++; },
     advance(skipped) { advancedSkipped = skipped; ctx.index += 1; },
-    chars: ['難', '署'],
+    chars: ['遵', '署'],
     index: 0,
     running: true,
     composing: false,
@@ -228,34 +220,41 @@ test('skip pauses timer, renders inline five-color diagram & key highlights with
     started: 1000,
     wordStarted: 1200,
     timer: 1,
-    progressData: { charNotes: { '難': '廿人土' } },
+    progressData: { charNotes: { '遵': '卜廿田戈' }, prefs: { autoOpenFiveColor: false } },
   };
   vm.createContext(ctx);
   vm.runInContext(fnSlice, ctx);
 
-  // Trigger skip -> must pause and render inline five-color diagram WITHOUT popping open a tab.
+  // autoOpenFiveColor: false -> no popup, clean neutral tile + Windows CJ3 code 'ytwi'
   ctx.pauseSkipAndShowAnswer();
   assert.equal(ctx.skipPaused, true);
   assert.equal(get('entry').disabled, true);
+  assert.equal(get('skipCharTile').textContent, '遵');
   assert.equal(get('skipAnswerBox').hidden, false);
-  assert.equal(get('skipAnswerCode').textContent, 'code:難');
+  assert.equal(get('skipAnswerCode').textContent, 'code:遵');
   assert.equal(get('skipAnswerNote').hidden, false);
-  assert.deepEqual(renderedInline, { ch: '難', code: lookup('難') });
-  assert.equal(highlightedCode, lookup('難'));
-  assert.equal(openedUrls, 0);
-  assert.ok(get('skipFiveColorLink').href.includes(encodeURIComponent('難')));
+  assert.equal(highlightedCode, 'ytwi');
+  assert.equal(opened.length, 0);
+  assert.ok(get('skipFiveColorLink').href.includes(encodeURIComponent('遵')));
   assert.equal(advancedSkipped, null);
   assert.equal(ctx.index, 0);
 
-  // Wait 5000ms studying the answer, then confirm continue.
+  // Confirm continue excludes study time and advances
   fakeNow = 7000;
   ctx.confirmSkipContinue();
   assert.equal(ctx.skipPaused, false);
-  assert.equal(ctx.started, 6000); // +5000ms shifted so study pause isn't counted
+  assert.equal(ctx.started, 6000);
   assert.equal(get('entry').disabled, false);
   assert.equal(get('skipAnswerBox').hidden, true);
   assert.equal(clearedKeys, 1);
   assert.equal(clockRestarts, 1);
   assert.equal(advancedSkipped, true);
   assert.equal(ctx.index, 1);
+
+  // autoOpenFiveColor: true -> opens reusable named tab 'cangjie_fivecolor'
+  ctx.progressData.prefs.autoOpenFiveColor = true;
+  ctx.pauseSkipAndShowAnswer();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].name, 'cangjie_fivecolor');
+  assert.ok(opened[0].url.includes(encodeURIComponent('署')));
 });

@@ -105,6 +105,7 @@
       <button type="button" class="toggle-pill" data-pref="sound" aria-pressed="true">柔和音效</button>
       <button type="button" class="toggle-pill" data-pref="stuckNudge" aria-pressed="true">卡住提醒</button>
       <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-pref="autoOpenFiveColor" aria-pressed="false">跳過開倉頡王五色字</button>
       <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
     </div>
 
@@ -158,17 +159,17 @@
     <div class="peek-note-box" id="peekNoteBox" hidden></div>
     <div class="skip-answer-box" id="skipAnswerBox" hidden role="status" aria-live="polite">
       <div class="skip-answer-head">
-        <span class="skip-answer-title" id="skipAnswerTitle">已跳過此字 — 先看看五色拆碼答案</span>
+        <span class="skip-answer-title" id="skipAnswerTitle">已跳過此字 — Windows 內置倉頡拆碼答案</span>
         <button type="button" class="primary" id="continueAfterSkipBtn">繼續下一字（Enter）</button>
       </div>
       <div class="skip-answer-body">
-        <div class="skip-fivecolor-stage" id="skipFiveColorStage" aria-label="五色字筆畫拆碼示意"></div>
+        <div class="skip-char-tile" id="skipCharTile" aria-label="跳過字元"></div>
         <div class="skip-answer-detail">
           <div class="note-code-preview" id="skipAnswerCode"></div>
           <div class="skip-answer-note muted" id="skipAnswerNote" hidden></div>
           <div class="skip-fivecolor-caption">
-            <span>五色示意（按鍵位順序著色，下方鍵盤同步亮燈）</span>
-            <a id="skipFiveColorLink" href="#" target="_blank" rel="noopener noreferrer">倉頡王原圖 ↗</a>
+            <a class="skip-fivecolor-btn" id="skipFiveColorLink" href="#" target="cangjie_fivecolor" rel="noopener noreferrer">查看真正五色字 ↗</a>
+            <span>倉頡王禁止網頁內嵌；開啟「跳過開倉頡王五色字」可於旁側同一分頁自動同步。</span>
           </div>
         </div>
       </div>
@@ -181,6 +182,7 @@
       <button type="button" class="toggle-pill" id="peekNoteBtn" hidden>偷看我的筆記（標記提示）</button>
       <button type="button" class="toggle-pill" id="toggleRadicalPractice" aria-pressed="false">字根速查（標記提示）</button>
       <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-pref="autoOpenFiveColor" aria-pressed="false">跳過開倉頡王五色字</button>
       <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
       <button type="button" class="toggle-pill" data-pref="hideClock" aria-pressed="false">隱藏計時</button>
       <button type="button" class="toggle-pill" data-pref="zenMode" aria-pressed="false">極簡專注</button>
@@ -478,7 +480,7 @@ const RADICAL_GROUPS = [
 ];
 
 const STORE_KEY = 'cangjie-practice-rewards-v1';
-const DEFAULT_PREFS = {hideClock:false, zenMode:false, sound:true, stuckNudge:true, showKeyboard:true, dailyGoal:3, examDate:'2026-12-23', cjVersion:'cj3'};
+const DEFAULT_PREFS = {hideClock:false, zenMode:false, sound:true, stuckNudge:true, showKeyboard:true, autoOpenFiveColor:false, dailyGoal:3, examDate:'2026-12-23', cjVersion:'cj3'};
 const tiers = [
   {name:'新芽', average:0,  minimum:0,  errors:Infinity},
   {name:'學徒', average:15, minimum:12, errors:5},
@@ -657,6 +659,7 @@ function sanitizePrefs(raw){
     sound: typeof p.sound === 'boolean' ? p.sound : DEFAULT_PREFS.sound,
     stuckNudge: typeof p.stuckNudge === 'boolean' ? p.stuckNudge : DEFAULT_PREFS.stuckNudge,
     showKeyboard: typeof p.showKeyboard === 'boolean' ? p.showKeyboard : DEFAULT_PREFS.showKeyboard,
+    autoOpenFiveColor: typeof p.autoOpenFiveColor === 'boolean' ? p.autoOpenFiveColor : DEFAULT_PREFS.autoOpenFiveColor,
     dailyGoal: goal,
     examDate,
     cjVersion
@@ -952,34 +955,31 @@ function buildFiveColorChips(code){
 function renderCodePreview(containerId, ch){
   const el = $(containerId);
   if(!el)return;
-  const code = lookupCangjie(ch);
-  if(!code){
+  const isCj5 = progressData.prefs.cjVersion === 'cj5';
+  const cj3Code = lookupCangjie(ch, 'cj3');
+  const cj5Code = lookupCangjie(ch, 'cj5');
+  const primaryCode = isCj5 ? (cj5Code || cj3Code) : (cj3Code || cj5Code);
+  if(!primaryCode){
     el.replaceChildren();
     el.hidden = true;
     return;
   }
-  const ver = progressData.prefs.cjVersion === 'cj5' ? '五代' : '三代';
-  const label = document.createElement('small');
-  label.className = 'muted';
-  label.textContent = `${ver}拆碼：`;
-  el.replaceChildren(label, buildFiveColorChips(code));
-  if(ch === '致' || ch === '誤' || ch === '號'){
-    const note = document.createElement('small');
-    note.className = 'muted';
-    note.style.flexBasis = '100%';
-    note.textContent = ch === '號'
-      ? '此字有兩個有效碼：RSYPU（口尸卜心山）、RSYPN（口尸卜心弓）。用你實際輸入法可出「號」的碼即可。'
-      : ch === '誤'
-      ? '此字有兩個常見有效碼：YRRVK（卜口口女大）、YRRMK（卜口口一大）。屬字形／收碼差異；用你實際輸入法可出「誤」的碼即可。'
-      : '此字已校對：MGOK（一土人大）；另有 MGHE 編碼，請以實際輸入法可用碼為準。';
-    const link = document.createElement('a');
-    link.href = 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = ' 倉頡王查字';
-    note.append(link);
-    el.append(note);
+  const makeRow = (labelText, codeText) => {
+    const row = document.createElement('div');
+    row.className = 'code-preview-row';
+    const label = document.createElement('small');
+    label.className = 'muted';
+    label.textContent = labelText;
+    row.append(label, buildFiveColorChips(codeText));
+    return row;
+  };
+  const rows = [
+    makeRow(isCj5 ? '倉頡五代：' : 'Windows 倉頡（三代）：', primaryCode)
+  ];
+  if(cj3Code && cj5Code && cj3Code !== cj5Code){
+    rows.push(makeRow(isCj5 ? 'Windows 內置三代：' : '另見五代：', isCj5 ? cj3Code : cj5Code));
   }
+  el.replaceChildren(...rows);
   el.hidden = false;
 }
 
@@ -2300,7 +2300,6 @@ document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
     if(skipPaused && !$('skipAnswerBox').hidden && chars[index]){
       const cj = lookupCangjie(chars[index]) || '';
       renderCodePreview('skipAnswerCode', chars[index]);
-      renderInlineFiveColor(chars[index], cj);
       highlightPracticeAnswerKeys(cj);
     }
     if(!$('practice').hidden && (preparing || running))$('entry').focus();
@@ -2566,8 +2565,6 @@ function startPracticeClock(){
   }, 100);
 }
 
-const fiveColorStrokeCache = new Map();
-
 function clearPracticeAnswerKeys(){
   const kb = $('practiceKeyboard');
   if(!kb || !kb.querySelectorAll)return;
@@ -2587,32 +2584,6 @@ function highlightPracticeAnswerKeys(code){
   });
 }
 
-async function renderInlineFiveColor(ch, code){
-  const stage = $('skipFiveColorStage');
-  if(!stage)return;
-  stage.replaceChildren();
-  const fallback = document.createElement('span');
-  fallback.className = 'fivecolor-fallback';
-  fallback.textContent = ch || '';
-  stage.append(fallback);
-
-  if(!ch || !window.ZhRecommender || typeof window.ZhRecommender.buildFiveColorSvgMarkup !== 'function')return;
-  let data = fiveColorStrokeCache.has(ch) ? fiveColorStrokeCache.get(ch) : undefined;
-  if(data === undefined && typeof fetch === 'function'){
-    try{
-      const url = 'https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0/' + encodeURIComponent(ch) + '.json';
-      const res = await fetch(url);
-      data = res.ok ? await res.json() : null;
-    }catch{
-      data = null;
-    }
-    fiveColorStrokeCache.set(ch, data);
-  }
-  if(!skipPaused || chars[index] !== ch || !data)return;
-  const svg = window.ZhRecommender.buildFiveColorSvgMarkup(data, code);
-  if(svg) stage.innerHTML = svg;
-}
-
 function pauseSkipAndShowAnswer(){
   if(!running || composing || skipPaused)return;
   skipPaused = true;
@@ -2625,7 +2596,11 @@ function pauseSkipAndShowAnswer(){
 
   const ch = chars[index];
   const code = lookupCangjie(ch) || '';
-  $('skipAnswerTitle').textContent = `「${ch}」的五色倉頡拆碼（計時已暫停）`;
+  const fcUrl = typeof window !== 'undefined' && window.ZhRecommender && window.ZhRecommender.buildFiveColorUrl
+    ? window.ZhRecommender.buildFiveColorUrl(ch)
+    : 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch || '');
+  $('skipAnswerTitle').textContent = `「${ch}」的 Windows 內置倉頡拆碼（計時已暫停）`;
+  if($('skipCharTile')) $('skipCharTile').textContent = ch || '';
   renderCodePreview('skipAnswerCode', ch);
   if(!code){
     $('skipAnswerCode').textContent = '此字未收錄於內置字庫。';
@@ -2633,12 +2608,16 @@ function pauseSkipAndShowAnswer(){
   }
   const link = $('skipFiveColorLink');
   if(link){
-    link.href = typeof window !== 'undefined' && window.ZhRecommender && window.ZhRecommender.buildFiveColorUrl
-      ? window.ZhRecommender.buildFiveColorUrl(ch)
-      : 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch || '');
+    link.href = fcUrl;
+    link.textContent = `查看「${ch}」真正五色字 ↗`;
   }
-  renderInlineFiveColor(ch, code);
   highlightPracticeAnswerKeys(code);
+  if(progressData.prefs && progressData.prefs.autoOpenFiveColor && typeof window !== 'undefined' && typeof window.open === 'function'){
+    try{
+      const win = window.open(fcUrl, 'cangjie_fivecolor');
+      if(win && typeof win.focus === 'function') win.focus();
+    }catch{}
+  }
   const note = progressData.charNotes && progressData.charNotes[ch];
   if(note){
     $('skipAnswerNote').textContent = `我的拆碼筆記：${note}`;
@@ -2651,7 +2630,7 @@ function pauseSkipAndShowAnswer(){
   $('phaseBadge').textContent = '查看答案（已暫停）';
   $('phaseBadge').className = 'phase-badge prep';
   $('skip').textContent = '繼續下一字（Enter）';
-  setStatus('已暫停計時，看清五色拆碼後按 Enter、空白鍵、Esc 或按鈕繼續下一字。', 'warn');
+  setStatus('已暫停計時，看清拆碼後按 Enter、空白鍵、Esc 或按鈕繼續下一字。', 'warn');
   $('continueAfterSkipBtn').focus();
 }
 
