@@ -1023,6 +1023,7 @@ function commitEvaluation(job, camPred) {
       timingStatus: job.timingPred?.status || null,
       iki: job.timingPred?.iki ?? null,
       mode: job.mode,
+      chinese: job.chinese,
     });
   }
   if (
@@ -1044,6 +1045,8 @@ function commitEvaluation(job, camPred) {
     }
   }
   const payload = {
+    mode: job.mode,
+    chinese: job.chinese,
     code: job.code,
     expected: job.keyInfo.expectedFingers,
     fusedStatus: fused.status,
@@ -2336,11 +2339,35 @@ function isChinesePracticeTarget(target) {
 
 // Same-origin embedding lets physical presses share the camera's clock while
 // V2 retains sole ownership of native IME selection and Chinese correctness.
+function getChineseFingerContext() {
+  try {
+    return state.mode === 'ime' ? els.cangjieFrame?.contentWindow?.getCangjieFingerContext?.() || null : null;
+  } catch { return null; }
+}
+
 function attachCangjieFrame() {
   let frameDoc;
   try { frameDoc = els.cangjieFrame?.contentDocument; } catch { return; }
   if (!frameDoc || frameDoc.fingerSenseAttached) return;
   frameDoc.fingerSenseAttached = true;
+  frameDoc.documentElement?.classList.add('embedded');
+  const frameMain = frameDoc.querySelector?.('main');
+  if (frameMain && typeof ResizeObserver !== 'undefined') {
+    const resize = new ResizeObserver(() => {
+      const height = Math.max(660, Math.ceil(frameMain.getBoundingClientRect().height) + 24);
+      if (els.cangjieFrame.style.height !== height + 'px') els.cangjieFrame.style.height = height + 'px';
+    });
+    resize.observe(frameMain);
+    els.cangjieFrame.addEventListener('load', () => resize.disconnect(), {once:true});
+  }
+
+  frameDoc.addEventListener('cangjie-character', ev => {
+    if (state.mode !== 'ime' || !ev.detail?.runId) return;
+    const detail = {...ev.detail};
+    emitTelemetry('chinese-character', detail,
+      'Chinese character ' + detail.char + ' (' + detail.seconds.toFixed(2) + 's)');
+    if (videoCache.active) videoCache.recordEvent({type:'chinese-character', ...detail});
+  });
   const relay = handler => ev => {
     if (state.mode !== 'ime' || !isChinesePracticeTarget(ev.target)) return;
     handler({
@@ -2540,6 +2567,7 @@ function handleKeyDown(ev) {
       timingPred,
       anchorLiftedMsg,
       mode: state.mode,
+      chinese: getChineseFingerContext(),
       promptGeneration: state.promptGeneration,
       resultIdx,
       resultRef,
@@ -2777,8 +2805,31 @@ function syncViewControls() {
   els.zoomValue.textContent = `${state.settings.zoom.toFixed(1)}×`;
 }
 
+function initCameraPanelToggle() {
+  const button = document.getElementById('toggleCameraPanelBtn');
+  const panel = document.getElementById('cameraPanel');
+  const content = document.getElementById('cameraPanelContent');
+  const workspace = document.querySelector('.workspace');
+  function setCollapsed(collapsed) {
+    content.hidden = collapsed;
+    panel.classList.toggle('is-collapsed', collapsed);
+    workspace.classList.toggle('camera-collapsed', collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.textContent = collapsed ? 'Show Camera Panel' : 'Hide Camera Panel';
+    try { localStorage.setItem('fingersense.cameraCollapsed', String(collapsed)); } catch {}
+  }
+  let collapsed = false;
+  try { collapsed = localStorage.getItem('fingersense.cameraCollapsed') === 'true'; } catch {}
+  setCollapsed(collapsed);
+  button.addEventListener('click', () => {
+    setCollapsed(!content.hidden);
+    button.blur();
+  });
+}
+
 // Boot
 function init() {
+  initCameraPanelToggle();
   initKeyboardSizing();
   checkButton.addEventListener('click', () => {
     checkButton.blur();
@@ -3151,6 +3202,8 @@ function init() {
   if (els.toggleConsoleBtn && els.debugConsolePanel) {
     els.toggleConsoleBtn.addEventListener('click', () => {
       els.debugConsolePanel.hidden = !els.debugConsolePanel.hidden;
+      els.toggleConsoleBtn.setAttribute('aria-expanded', String(!els.debugConsolePanel.hidden));
+      if (!els.debugConsolePanel.hidden) els.debugConsolePanel.scrollIntoView({behavior:'smooth', block:'start'});
       els.toggleConsoleBtn.blur();
     });
   }

@@ -337,3 +337,24 @@ main{padding:16px 12px}
 .fc-3{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
 .fc-4{background:var(--bg-input);border-color:var(--accent);color:var(--accent)}
 .fc-5{background:var(--bg-elev);border-color:var(--text-muted);color:var(--text)}
+
+/* Keep the character visible alongside the native IME candidate window. */
+.character-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:24px;margin:20px 0 8px;align-items:start}
+.character-reference{min-width:0;padding:8px 4px}
+.character-reference .target{font-size:clamp(64px,12vw,96px);margin:4px 0 12px}
+.character-reference .sentence{font-size:18px;letter-spacing:.06em;line-height:1.8}
+.character-input{min-width:0;text-align:left;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-input)}
+.character-input label{font-size:13px;color:var(--muted)}
+.character-input #entry{max-width:none;font-size:22px;text-align:left;margin:10px 0 8px;padding:12px;min-width:0}
+.candidate-hint{font-size:12px;color:var(--muted);margin:0}
+.candidate-space{height:240px}
+.embedded header{display:none}
+.embedded main{padding:8px;max-width:none}
+.embedded .practice{padding:16px}
+@media(max-width:480px){
+  .character-workspace{gap:12px;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr)}
+  .character-reference .target{font-size:64px}
+  .character-reference .sentence{font-size:16px;letter-spacing:0}
+  .character-input{padding:8px}
+  .character-input #entry{font-size:20px;padding:10px 6px}
+}

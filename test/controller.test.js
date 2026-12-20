@@ -377,3 +377,13 @@ test('finishing an article auto-switches to the next recommended article without
   assert.equal(app.state.selectedArticleId, 'a1');
   assert.equal(app.state.targetText, 'ab');
 });
+test('Chinese target is captured at keydown even when IME advances before delayed scoring', () => {
+  const app = controller('ime');
+  let target = {runId:'zh-test', char:'郵', index:4};
+  app.nodes.get('cangjieFrame').contentWindow = {getCangjieFingerContext:()=>target};
+  app.handleKeyDown({code:'KeyH',key:'Process',keyCode:229,isComposing:true,
+    target:app.nodes.get('imeInput'),preventDefault(){}});
+  target = {runId:'zh-test',char:'地',index:5};
+  assert.equal(app.state.pendingEvals[0].chinese.char,'郵');
+  assert.equal(app.state.pendingEvals[0].chinese.index,4);
+});

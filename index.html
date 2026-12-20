@@ -38,7 +38,7 @@
 
       <div class="topbar-actions">
         <a class="btn btn-secondary" href="./training-v2/index.html" lang="zh-Hant">倉頡逐字練習 V2</a>
-        <button type="button" class="btn btn-ghost btn-sm" id="toggleConsoleBtn">
+        <button type="button" class="btn btn-ghost btn-sm" id="toggleConsoleBtn" aria-controls="debugConsolePanel" aria-expanded="false">
           Console
         </button>
         <button type="button" class="btn btn-secondary" id="openIpadModalBtn">
@@ -49,15 +49,19 @@
 
     <main class="workspace">
       <!-- Left Column: Camera & Calibration -->
-      <section class="panel camera-panel">
+      <section class="panel camera-panel" id="cameraPanel">
         <div class="panel-header">
           <div>
             <h2>Camera &amp; Key Calibration</h2>
             <p class="panel-hint">Show both full hands, including palms and wrists. For an angled camera, use <strong>Click 4 Corners</strong> to align Q, P, /, Z. Auto-Fit Hands gives a starting grid for overhead views.</p>
           </div>
-          <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
+          <div class="camera-panel-actions">
+            <span class="status-pill" id="trackerStatus" data-state="idle">Camera off</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="toggleCameraPanelBtn" aria-controls="cameraPanelContent" aria-expanded="true">Hide Camera Panel</button>
+          </div>
         </div>
 
+        <div class="camera-panel-content" id="cameraPanelContent">
         <div class="controls-bar">
           <div class="camera-select-group">
             <select id="cameraSelect" aria-label="Select camera">
@@ -192,6 +196,7 @@
           <span id="handsReadout">Hands detected: 0</span>
           <span id="delegateReadout">Model: not loaded</span>
         </div>
+        </div>
       </section>
 
       <!-- Right Column: Typing Trainer & Habit Diagnostics -->
@@ -214,28 +219,6 @@
             </label>
             <button type="button" class="btn btn-ghost btn-sm" id="restartBtn">Restart</button>
           </div>
-        </div>
-
-        <div class="camera-guidance">
-          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
-          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
-          <div id="checkResults"></div>
-          <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
-        </div>
-        <!-- Live Last-Keystroke Prediction Banner -->
-        <div class="feedback-banner" id="feedbackBanner" data-status="idle">
-          <div class="feedback-key" id="feedbackKey">—</div>
-          <div class="feedback-details">
-            <div class="feedback-title" id="feedbackTitle">Start typing to see live finger prediction</div>
-            <div class="feedback-meta" id="feedbackMeta">
-              Combines webcam hand tracking + keystroke delay/overlap analysis automatically.
-            </div>
-            <div class="signal-pills">
-              <span class="signal-chip" id="signalCamera" data-state="idle">Camera: Off</span>
-              <span class="signal-chip" id="signalTiming" data-state="idle">Timing: Ready</span>
-            </div>
-          </div>
-          <div class="feedback-badge" id="feedbackConfidence">Ready</div>
         </div>
 
         <!-- Typing Prompt / Live Tape -->
@@ -280,15 +263,22 @@
           <!-- Chinese / IME Input Capture Panel -->
           <div class="ime-panel" id="imePanel" hidden>
             <div class="ime-header">
-              <span class="muted">中文輸入模式：使用 Windows 倉頡、拼音或注音，照常選字。此處分析實體按鍵指法；Keys / min 係每分鐘按鍵數，唔係中文字速，亦唔判斷中文內容正確率。空白鍵及數字選字鍵亦屬實體按鍵。要做逐字題目、計中文字速及排名，請用 <a href="./training-v2/index.html">倉頡逐字練習 V2</a>。</span>
+              <div class="ime-intro">
+                <strong lang="zh-Hant">倉頡逐字練習 · 指法同步</strong>
+                <details class="ime-help"><summary>輸入及成績說明</summary>
+                  <p>使用 Windows 中文輸入法，照常選字。下方練習會核對中文字並計算中文字速；上方鏡頭資訊顯示實體按鍵指法。Keys / min 代表每分鐘按鍵數。</p>
+                  <a href="./training-v2/index.html">獨立開啟倉頡 V2</a>
+                </details>
+              </div>
               <div class="ime-actions">
                 <span class="ime-badge" id="imeStatusBadge" data-composing="false">IME Ready</span>
-                <button type="button" class="btn btn-ghost btn-sm" id="clearImeBtn">清除自由輸入</button>
+
               </div>
             </div>
             <iframe id="cangjieFrame" title="倉頡逐字練習 V2：中文字速及逐字判定"></iframe>
             <details class="ime-free-typing">
               <summary>自由中文輸入（只分析實體按鍵，沒有題目判分）</summary>
+              <button type="button" class="btn btn-ghost btn-sm" id="clearImeBtn">清除自由輸入</button>
               <textarea id="imeInput" rows="3" placeholder="Switch to your Chinese IME and type your lesson here…"></textarea>
             </details>
             <div class="ime-session-summary" id="imeSessionSummary">ZH/IME tracked: 0 keys • EN tracked: 0 keys</div>
@@ -345,7 +335,7 @@
     </main>
 
     <!-- Live Telemetry Console -->
-    <section class="panel console-panel" id="debugConsolePanel">
+    <section class="panel console-panel" id="debugConsolePanel" hidden>
       <div class="console-header">
         <div>
           <h3>Live Telemetry Console <span class="muted">(saved to <code>session-log.jsonl</code>)</span></h3>
@@ -355,6 +345,30 @@
           <button type="button" class="btn btn-sm btn-bad" id="markBadBtn">Mark BAD ✗</button>
           <button type="button" class="btn btn-ghost btn-sm" id="clearLogBtn">Clear Log</button>
         </div>
+      </div>
+      <div class="console-diagnostics">
+        <div class="camera-guidance">
+          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
+          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
+          <div id="checkResults"></div>
+          <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
+        </div>
+        <!-- Live Last-Keystroke Prediction Banner -->
+        <div class="feedback-banner" id="feedbackBanner" data-status="idle">
+          <div class="feedback-key" id="feedbackKey">—</div>
+          <div class="feedback-details">
+            <div class="feedback-title" id="feedbackTitle">Start typing to see live finger prediction</div>
+            <div class="feedback-meta" id="feedbackMeta">
+              Combines webcam hand tracking + keystroke delay/overlap analysis automatically.
+            </div>
+            <div class="signal-pills">
+              <span class="signal-chip" id="signalCamera" data-state="idle">Camera: Off</span>
+              <span class="signal-chip" id="signalTiming" data-state="idle">Timing: Ready</span>
+            </div>
+          </div>
+          <div class="feedback-badge" id="feedbackConfidence">Ready</div>
+        </div>
+
       </div>
       <div class="console-log" id="debugConsoleLog" role="log" aria-live="off">
         <div class="log-line unknown">Ready — type a few words, then click Mark GOOD or Mark BAD (or tell me in chat) so we can analyze real frame timing and distances.</div>
