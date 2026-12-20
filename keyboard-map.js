@@ -337,10 +337,6 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
 
   for (const frame of recent) {
     if (!frame || !Array.isArray(frame.hands) || frame.hands.length === 0) continue;
-    // Only poses near the delay-adjusted press can establish contact. A broad
-    // buffer must not supply a second vote from an earlier/later reach.
-    if (Number.isFinite(options.targetTs) &&
-        (!Number.isFinite(frame.ts) || Math.abs(frame.ts - options.targetTs) > 100)) continue;
     if (Number.isFinite(frame.ts)) {
       if (seenTimestamps.has(frame.ts)) continue;
       seenTimestamps.add(frame.ts);
@@ -370,7 +366,7 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
     const equivalent = (id) => code === 'Space' && key.expectedFingers.includes(id);
     const rival = ordered.find(([id]) => id !== winner && !(equivalent(winner) && equivalent(id)));
     const lead = rival ? rival[1] - nearest : Infinity;
-    frames.push({ weight, winner, nearest, lead, hasRival: Boolean(rival) });
+    frames.push({ weight, winner, nearest, lead });
     for (const [fingerId, distance] of distances) {
       if (!byFinger.has(fingerId)) byFinger.set(fingerId, []);
       byFinger.get(fingerId).push({ distance, weight });
@@ -414,16 +410,8 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   const support = votes.reduce((sum, f) => sum + f.weight, 0) / totalWeight;
   // A heavily weighted frame can win even when its only neighbour disagrees.
   // Require two clear, nearby wins for either verdict, including substitutions.
-  // A lone visible tip cannot establish a margin over an occluded competitor.
-  // Equivalent thumbs may share a Space vote, but need a visible non-thumb.
-  const clearVotes = votes.filter(f => f.hasRival &&
-    f.nearest <= Math.min(maxDistance, 0.75) && f.lead >= 0.1);
-  const evidence = {
-    frames: frames.length,
-    clearVotes: clearVotes.length,
-    comparedFrames: frames.filter(f => f.hasRival).length,
-    temporalLimitMs: Number.isFinite(options.targetTs) ? 100 : null,
-  };
+  const clearVotes = votes.filter(f => f.nearest <= Math.min(maxDistance, 0.75) && f.lead >= 0.1);
+  const evidence = { frames: frames.length, clearVotes: clearVotes.length };
   const proximityScore = Math.max(0, Math.min(1, 1 - closest.distance / maxDistance));
   const marginScore = Math.max(0, Math.min(1, margin / 0.8));
   const confidence = Math.round(

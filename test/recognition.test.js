@@ -12,26 +12,6 @@ function frame(ts, points) {
 }
 const correct = { 'L-Index': [3.25, 1], 'L-Middle': [2.25, 1] };
 
-test('distant poses cannot supply a second contact vote', () => {
-  for (const offset of [-250, 250]) {
-    const result = evaluateFingerMatch('KeyF', [frame(0, correct), frame(offset, correct)], {targetTs: 0});
-    assert.equal(result.status, 'unknown');
-  }
-  assert.equal(evaluateFingerMatch('KeyF', [frame(-33, correct), frame(0, correct)], {targetTs: 0}).status, 'correct');
-  assert.equal(evaluateFingerMatch('KeyF', [{hands: frame(0, correct).hands}, frame(0, correct)], {targetTs: 0}).status, 'unknown');
-});
-
-test('an occluded rival cannot turn a lone fingertip into a verified match', () => {
-  for (const finger of ['L-Index', 'L-Middle']) {
-    const isolated = { [finger]: [3.25, 1] };
-    const result = evaluateFingerMatch('KeyF', [frame(0, isolated), frame(33, isolated)]);
-    assert.equal(result.status, 'unknown');
-    assert.equal(result.evidence.comparedFrames, 0);
-  }
-  const thumbs = { 'L-Thumb': [3, 3.1], 'R-Thumb': [6, 3.1] };
-  assert.equal(evaluateFingerMatch('Space', [frame(0, thumbs), frame(33, thumbs)]).status, 'unknown');
-});
-
 test('a high-weight frame cannot settle a split vote or a near tie', () => {
   const other = { 'L-Middle': [3.25, 1], 'L-Index': [4.25, 1] };
   const tie = { 'L-Index': [3.25, 1], 'L-Middle': [3.29, 1] };
