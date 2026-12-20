@@ -148,9 +148,36 @@ test('buildChatGptBatchPrompt and parseChatGptTuningJson handle full round-trip 
   assert.equal(recommender.parseChatGptTuningJson('{}'), null);
 });
 
-test('skip pauses timer, reveals Cangjie answer, excludes study time, and advances only after confirm', () => {
+test('assignFiveColorStrokes and buildFiveColorSvgMarkup produce valid 5-color SVG stroke diagrams', () => {
+  // 1-code char -> all color index 0
+  assert.deepEqual([...recommender.assignFiveColorStrokes(4, [0, 1], 1)], [0, 0, 0, 0]);
+
+  // Radical-split 5-code char (like 輸: 16 strokes, radical strokes 0..6)
+  const radColors = [...recommender.assignFiveColorStrokes(16, [0, 1, 2, 3, 4, 5, 6], 5)];
+  assert.equal(radColors.length, 16);
+  assert.ok(radColors.every((c) => c >= 0 && c <= 4));
+  assert.equal(new Set(radColors).size, 5);
+
+  // Fallback without radStrokes distributes across sequential stroke buckets
+  const seqColors = [...recommender.assignFiveColorStrokes(10, null, 5)];
+  assert.deepEqual(seqColors, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+
+  const svg = recommender.buildFiveColorSvgMarkup({
+    strokes: ['M0 0 L10 10', 'M10 0 L0 10', 'M5 0 L5 10'],
+    radStrokes: [0],
+  }, 'abc');
+  assert.match(svg, /^<svg class="fivecolor-svg"/);
+  assert.equal((svg.match(/<path /g) || []).length, 3);
+  assert.ok(svg.includes(recommender.FIVE_COLOR_PALETTE[0]));
+  assert.ok(svg.includes(recommender.FIVE_COLOR_PALETTE[1]));
+  assert.equal(recommender.buildFiveColorSvgMarkup({ strokes: [] }, 'abc'), '');
+  assert.match(recommender.buildFiveColorUrl('難'), /^https:\/\/cangjieking\.com\//);
+});
+
+test('skip pauses timer, renders inline five-color diagram & key highlights without redirecting', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.ok(html.includes('id="skipAnswerBox"'));
+  assert.ok(html.includes('id="skipFiveColorStage"'));
   assert.ok(html.includes('id="continueAfterSkipBtn"'));
 
   const fnStart = html.indexOf('function pauseSkipAndShowAnswer(){');
@@ -162,19 +189,30 @@ test('skip pauses timer, reveals Cangjie answer, excludes study time, and advanc
   const elements = new Map();
   const get = (id) => {
     if (!elements.has(id)) {
-      elements.set(id, { value: '', textContent: '', disabled: false, hidden: true, className: '', focus() {} });
+      elements.set(id, { value: '', textContent: '', href: '', disabled: false, hidden: true, className: '', focus() {} });
     }
     return elements.get(id);
   };
   let advancedSkipped = null;
   let clockRestarts = 0;
+  let renderedInline = null;
+  let highlightedCode = null;
+  let clearedKeys = 0;
+  let openedUrls = 0;
 
   const ctx = {
     $: get,
+    window: {
+      ZhRecommender: recommender,
+      open() { openedUrls++; },
+    },
     performance: { now: () => fakeNow },
     clearInterval() {},
     resetInputValidation() {},
     renderCodePreview(id, ch) { get(id).textContent = `code:${ch}`; get(id).hidden = false; },
+    renderInlineFiveColor(ch, code) { renderedInline = { ch, code }; },
+    highlightPracticeAnswerKeys(code) { highlightedCode = code; },
+    clearPracticeAnswerKeys() { clearedKeys++; },
     lookupCangjie: (ch) => lookup(ch),
     show(id, visible) { get(id).hidden = !visible; },
     setStatus(msg) { get('status').textContent = msg; },
@@ -195,13 +233,17 @@ test('skip pauses timer, reveals Cangjie answer, excludes study time, and advanc
   vm.createContext(ctx);
   vm.runInContext(fnSlice, ctx);
 
-  // Trigger skip -> must pause and show answer WITHOUT advancing yet.
+  // Trigger skip -> must pause and render inline five-color diagram WITHOUT popping open a tab.
   ctx.pauseSkipAndShowAnswer();
   assert.equal(ctx.skipPaused, true);
   assert.equal(get('entry').disabled, true);
   assert.equal(get('skipAnswerBox').hidden, false);
   assert.equal(get('skipAnswerCode').textContent, 'code:難');
   assert.equal(get('skipAnswerNote').hidden, false);
+  assert.deepEqual(renderedInline, { ch: '難', code: lookup('難') });
+  assert.equal(highlightedCode, lookup('難'));
+  assert.equal(openedUrls, 0);
+  assert.ok(get('skipFiveColorLink').href.includes(encodeURIComponent('難')));
   assert.equal(advancedSkipped, null);
   assert.equal(ctx.index, 0);
 
@@ -212,6 +254,7 @@ test('skip pauses timer, reveals Cangjie answer, excludes study time, and advanc
   assert.equal(ctx.started, 6000); // +5000ms shifted so study pause isn't counted
   assert.equal(get('entry').disabled, false);
   assert.equal(get('skipAnswerBox').hidden, true);
+  assert.equal(clearedKeys, 1);
   assert.equal(clockRestarts, 1);
   assert.equal(advancedSkipped, true);
   assert.equal(ctx.index, 1);

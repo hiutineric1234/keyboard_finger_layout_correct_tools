@@ -158,11 +158,20 @@
     <div class="peek-note-box" id="peekNoteBox" hidden></div>
     <div class="skip-answer-box" id="skipAnswerBox" hidden role="status" aria-live="polite">
       <div class="skip-answer-head">
-        <span class="skip-answer-title" id="skipAnswerTitle">已跳過此字 — 先看看拆碼答案</span>
+        <span class="skip-answer-title" id="skipAnswerTitle">已跳過此字 — 先看看五色拆碼答案</span>
         <button type="button" class="primary" id="continueAfterSkipBtn">繼續下一字（Enter）</button>
       </div>
-      <div class="note-code-preview" id="skipAnswerCode"></div>
-      <div class="skip-answer-note muted" id="skipAnswerNote" hidden></div>
+      <div class="skip-answer-body">
+        <div class="skip-fivecolor-stage" id="skipFiveColorStage" aria-label="五色字筆畫拆碼示意"></div>
+        <div class="skip-answer-detail">
+          <div class="note-code-preview" id="skipAnswerCode"></div>
+          <div class="skip-answer-note muted" id="skipAnswerNote" hidden></div>
+          <div class="skip-fivecolor-caption">
+            <span>五色示意（按鍵位順序著色，下方鍵盤同步亮燈）</span>
+            <a id="skipFiveColorLink" href="#" target="_blank" rel="noopener noreferrer">倉頡王原圖 ↗</a>
+          </div>
+        </div>
+      </div>
     </div>
     <div id="practiceKeyboard"></div>
     <div class="prep-actions" id="prepActions">
@@ -1882,6 +1891,7 @@ function start(){
   $('skip').classList.remove('skip-highlight');
   show('stuckNudge', false);
   show('skipAnswerBox', false);
+  if(typeof clearPracticeAnswerKeys === 'function') clearPracticeAnswerKeys();
   show('peekNoteBtn', false);
   show('peekNoteBox', false);
   show('practiceRadicals', false);
@@ -1921,6 +1931,7 @@ function begin(){
   skipElapsedMs = 0;
   $('entry').disabled = false;
   show('skipAnswerBox', false);
+  if(typeof clearPracticeAnswerKeys === 'function') clearPracticeAnswerKeys();
   $('skip').disabled = false;
   $('skip').textContent = '跳過這個字（Esc）';
   $('entry').value = '';
@@ -2286,7 +2297,12 @@ document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
     renderWeakKeys();
     if(!$('noteEditor').hidden && editingResultChar)renderCodePreview('noteCodePreview', editingResultChar);
     if(!$('weakNoteEditor').hidden && editingWeakChar)renderCodePreview('weakNoteCodePreview', editingWeakChar);
-    if(skipPaused && !$('skipAnswerBox').hidden && chars[index])renderCodePreview('skipAnswerCode', chars[index]);
+    if(skipPaused && !$('skipAnswerBox').hidden && chars[index]){
+      const cj = lookupCangjie(chars[index]) || '';
+      renderCodePreview('skipAnswerCode', chars[index]);
+      renderInlineFiveColor(chars[index], cj);
+      highlightPracticeAnswerKeys(cj);
+    }
     if(!$('practice').hidden && (preparing || running))$('entry').focus();
   });
 });
@@ -2550,6 +2566,53 @@ function startPracticeClock(){
   }, 100);
 }
 
+const fiveColorStrokeCache = new Map();
+
+function clearPracticeAnswerKeys(){
+  const kb = $('practiceKeyboard');
+  if(!kb || !kb.querySelectorAll)return;
+  kb.querySelectorAll('.kbd-key').forEach(el => {
+    el.classList.remove('kbd-ans-1', 'kbd-ans-2', 'kbd-ans-3', 'kbd-ans-4', 'kbd-ans-5');
+  });
+}
+
+function highlightPracticeAnswerKeys(code){
+  clearPracticeAnswerKeys();
+  if(!code)return;
+  const kb = $('practiceKeyboard');
+  if(!kb || !kb.querySelector)return;
+  Array.from(String(code).toLowerCase()).forEach((k, idx) => {
+    const el = kb.querySelector(`[data-kbd-key="${k}"]`);
+    if(el) el.classList.add(`kbd-ans-${Math.min(5, idx + 1)}`);
+  });
+}
+
+async function renderInlineFiveColor(ch, code){
+  const stage = $('skipFiveColorStage');
+  if(!stage)return;
+  stage.replaceChildren();
+  const fallback = document.createElement('span');
+  fallback.className = 'fivecolor-fallback';
+  fallback.textContent = ch || '';
+  stage.append(fallback);
+
+  if(!ch || !window.ZhRecommender || typeof window.ZhRecommender.buildFiveColorSvgMarkup !== 'function')return;
+  let data = fiveColorStrokeCache.has(ch) ? fiveColorStrokeCache.get(ch) : undefined;
+  if(data === undefined && typeof fetch === 'function'){
+    try{
+      const url = 'https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0/' + encodeURIComponent(ch) + '.json';
+      const res = await fetch(url);
+      data = res.ok ? await res.json() : null;
+    }catch{
+      data = null;
+    }
+    fiveColorStrokeCache.set(ch, data);
+  }
+  if(!skipPaused || chars[index] !== ch || !data)return;
+  const svg = window.ZhRecommender.buildFiveColorSvgMarkup(data, code);
+  if(svg) stage.innerHTML = svg;
+}
+
 function pauseSkipAndShowAnswer(){
   if(!running || composing || skipPaused)return;
   skipPaused = true;
@@ -2561,12 +2624,21 @@ function pauseSkipAndShowAnswer(){
   $('entry').disabled = true;
 
   const ch = chars[index];
-  $('skipAnswerTitle').textContent = `「${ch}」的倉頡拆碼答案（計時已暫停）`;
+  const code = lookupCangjie(ch) || '';
+  $('skipAnswerTitle').textContent = `「${ch}」的五色倉頡拆碼（計時已暫停）`;
   renderCodePreview('skipAnswerCode', ch);
-  if(!lookupCangjie(ch)){
+  if(!code){
     $('skipAnswerCode').textContent = '此字未收錄於內置字庫。';
     $('skipAnswerCode').hidden = false;
   }
+  const link = $('skipFiveColorLink');
+  if(link){
+    link.href = typeof window !== 'undefined' && window.ZhRecommender && window.ZhRecommender.buildFiveColorUrl
+      ? window.ZhRecommender.buildFiveColorUrl(ch)
+      : 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch || '');
+  }
+  renderInlineFiveColor(ch, code);
+  highlightPracticeAnswerKeys(code);
   const note = progressData.charNotes && progressData.charNotes[ch];
   if(note){
     $('skipAnswerNote').textContent = `我的拆碼筆記：${note}`;
@@ -2579,7 +2651,7 @@ function pauseSkipAndShowAnswer(){
   $('phaseBadge').textContent = '查看答案（已暫停）';
   $('phaseBadge').className = 'phase-badge prep';
   $('skip').textContent = '繼續下一字（Enter）';
-  setStatus('已暫停計時，看清拆碼後按 Enter、空白鍵、Esc 或按鈕繼續下一字。', 'warn');
+  setStatus('已暫停計時，看清五色拆碼後按 Enter、空白鍵、Esc 或按鈕繼續下一字。', 'warn');
   $('continueAfterSkipBtn').focus();
 }
 
@@ -2592,6 +2664,7 @@ function confirmSkipContinue(){
   skipPausedAt = 0;
   skipElapsedMs = 0;
   show('skipAnswerBox', false);
+  clearPracticeAnswerKeys();
   $('entry').disabled = false;
   $('skip').textContent = '跳過這個字（Esc）';
   $('phaseBadge').textContent = '計時中';
@@ -2628,6 +2701,7 @@ $('cancel').onclick = () => {
   skipElapsedMs = 0;
   $('entry').disabled = false;
   show('skipAnswerBox', false);
+  clearPracticeAnswerKeys();
   $('skip').textContent = '跳過這個字（Esc）';
   clearInterval(timer);
   show('practice', false);
