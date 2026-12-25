@@ -41,8 +41,48 @@
       <button type="button" class="chip-btn" id="quickRightHand">🖐️ 右手特訓</button>
     </div>
 
+    <div class="zh-article-box" id="zhArticleBox">
+      <div class="zh-article-head">
+        <h3>ACO 政府公文推薦（連續練習・按字組弱項自動排序）</h3>
+        <span class="pill warn" id="zhTuningBadge" hidden>已套用 ChatGPT 微調</span>
+      </div>
+      <div class="zh-group-chips" id="zhGroupChips" aria-label="8 大字組強弱狀態"></div>
+      <div class="zh-article-controls">
+        <select id="zhGroupFocusSelect" aria-label="選擇推薦字組">
+          <option value="auto">自動推薦（弱項75%+少練25%）</option>
+          <option value="all">全部文章</option>
+        </select>
+        <select id="zhArticleSelect" aria-label="選擇 ACO 練習文章"></select>
+        <button type="button" class="primary" id="startZhRecBtn">開始推薦文章</button>
+        <button type="button" id="nextZhRecBtn">換下一篇</button>
+        <button type="button" id="toggleAddZhArticleBtn">+ 貼上文章</button>
+      </div>
+      <div class="zh-article-meta" id="zhArticleMeta"></div>
+      <div class="zh-add-form" id="zhAddArticleForm" hidden>
+        <div class="zh-add-row">
+          <input id="zhNewArticleTitle" maxlength="80" placeholder="文章標題（留空自動命名）">
+          <select id="zhNewArticleCategory" aria-label="文章類別">
+            <option value="交通運輸">交通運輸</option>
+            <option value="行政通告">行政通告</option>
+            <option value="房屋民生">房屋民生</option>
+            <option value="公共衛生">公共衛生</option>
+            <option value="環保水務">環保水務</option>
+            <option value="市民服務">市民服務</option>
+            <option value="教育康文">教育康文</option>
+            <option value="經濟法規">經濟法規</option>
+            <option value="自訂文章">自訂文章</option>
+          </select>
+        </div>
+        <textarea id="zhNewArticleText" placeholder="貼上一篇或多篇 ACO 練習文章（多篇請用空行分隔）…"></textarea>
+        <div class="row">
+          <button type="button" class="primary" id="saveZhArticleBtn">儲存並加入推薦</button>
+          <button type="button" id="cancelZhArticleBtn">取消</button>
+        </div>
+      </div>
+    </div>
+
     <label for="prompt">今輪題目 · 可以自行修改</label>
-    <textarea id="prompt" maxlength="300">完成檢查後安排同事點算貨物並記錄</textarea>
+    <textarea id="prompt" maxlength="1000">完成檢查後安排同事點算貨物並記錄</textarea>
     <div class="prompt-meta">
       <span class="muted tabular" id="promptCount"></span>
       <span class="pill" id="promptEligibility"></span>
@@ -65,6 +105,7 @@
       <button type="button" class="toggle-pill" data-pref="sound" aria-pressed="true">柔和音效</button>
       <button type="button" class="toggle-pill" data-pref="stuckNudge" aria-pressed="true">卡住提醒</button>
       <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-pref="autoOpenFiveColor" aria-pressed="false">跳過開倉頡王五色字</button>
       <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
     </div>
 
@@ -116,6 +157,23 @@
     <div><div id="status" role="status" aria-live="polite">先切換到中文倉頡；可以試打，清空輸入框後按 Enter 開始。準備期間不計時。</div></div>
     <div class="stuck-nudge" id="stuckNudge" hidden>卡住了嗎？深呼吸一下——按 Esc 先跳過保持節奏，之後弱字特訓再練！</div>
     <div class="peek-note-box" id="peekNoteBox" hidden></div>
+    <div class="skip-answer-box" id="skipAnswerBox" hidden role="status" aria-live="polite">
+      <div class="skip-answer-head">
+        <span class="skip-answer-title" id="skipAnswerTitle">已跳過此字 — Windows 內置倉頡拆碼答案</span>
+        <button type="button" class="primary" id="continueAfterSkipBtn">繼續下一字（Enter）</button>
+      </div>
+      <div class="skip-answer-body">
+        <div class="skip-char-tile" id="skipCharTile" aria-label="跳過字元"></div>
+        <div class="skip-answer-detail">
+          <div class="note-code-preview" id="skipAnswerCode"></div>
+          <div class="skip-answer-note muted" id="skipAnswerNote" hidden></div>
+          <div class="skip-fivecolor-caption">
+            <a class="skip-fivecolor-btn" id="skipFiveColorLink" href="#" target="cangjie_fivecolor" rel="noopener noreferrer">查看真正五色字 ↗</a>
+            <span>倉頡王禁止網頁內嵌；開啟「跳過開倉頡王五色字」可於旁側同一分頁自動同步。</span>
+          </div>
+        </div>
+      </div>
+    </div>
     <div id="practiceKeyboard"></div>
     <div class="prep-actions" id="prepActions">
       <button class="primary" id="beginBtn">準備好了，開始計時（Enter）</button>
@@ -124,6 +182,7 @@
       <button type="button" class="toggle-pill" id="peekNoteBtn" hidden>偷看我的筆記（標記提示）</button>
       <button type="button" class="toggle-pill" id="toggleRadicalPractice" aria-pressed="false">字根速查（標記提示）</button>
       <button type="button" class="toggle-pill" data-pref="showKeyboard" aria-pressed="true">鍵盤提示</button>
+      <button type="button" class="toggle-pill" data-pref="autoOpenFiveColor" aria-pressed="false">跳過開倉頡王五色字</button>
       <button type="button" class="toggle-pill" data-cj-toggle>倉頡三代</button>
       <button type="button" class="toggle-pill" data-pref="hideClock" aria-pressed="false">隱藏計時</button>
       <button type="button" class="toggle-pill" data-pref="zenMode" aria-pressed="false">極簡專注</button>
@@ -143,7 +202,7 @@
       <button type="button" id="copyTop">複製成績</button>
       <div class="next-prompt-corner">
         <div class="next-prompt-row">
-          <input id="nextPromptInput" maxlength="300" autocomplete="off" aria-label="貼上或輸入下一輪題目" placeholder="貼上 ChatGPT 新題目，按 Enter 開始">
+          <input id="nextPromptInput" maxlength="1000" autocomplete="off" aria-label="貼上或輸入下一輪題目" placeholder="貼上新題目（或直接按下方推薦下一篇），按 Enter 開始">
           <button type="button" class="primary" id="startNextBtn" disabled>開始下一輪</button>
         </div>
         <small class="muted tabular" id="nextPromptHint" hidden></small>
@@ -155,6 +214,16 @@
       <p id="rewardText"></p>
       <span class="badge" id="earnedXp"></span>
       <div id="rewardMilestones" class="reward-milestones" hidden></div>
+    </div>
+    <div class="next-rec-bar" id="nextRecBar">
+      <div class="next-rec-info">
+        <strong id="nextRecommendedTitle">下一篇推薦文章準備中…</strong>
+        <span id="nextRecommendedMeta">連續練習不用每次問 ChatGPT，儲夠數輪後可一鍵批次分析微調</span>
+      </div>
+      <div class="row" style="gap:8px;margin:0">
+        <button type="button" class="primary" id="nextRecommendedResultBtn">▶ 下一篇推薦文章</button>
+        <button type="button" id="jumpBatchTuningBtn">批次給 ChatGPT 微調</button>
+      </div>
     </div>
     <p class="muted result-guide">卡片底色代表用時快慢；下方文字顯示鏡頭指法判斷。未確認的按鍵不算指法正確。</p>
     <div id="resultSentence" class="heatmap" aria-label="逐字用時熱度圖"></div>
@@ -322,6 +391,25 @@
       </table>
     </div>
 
+    <div class="batch-tuning-box" id="batchTuningBox">
+      <div class="batch-tuning-head">
+        <h3>批次分析與 ChatGPT 微調推薦</h3>
+        <span class="pill tabular" id="batchSummaryText">未匯出：0 輪</span>
+      </div>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">連續完成多篇推薦文章後，一鍵複製精簡摘要給 ChatGPT 分析，再貼回 JSON 結果，系統就會自動微調 8 大字組權重與重點字，節省 Token 又唔會卡死同一兩個字。</p>
+      <div class="ai-tuning-summary" id="aiTuningSummary" hidden></div>
+      <div class="row" style="margin:0 0 10px">
+        <button type="button" class="primary" id="copyBatchChatGptBtn">一鍵複製批次數據給 ChatGPT</button>
+        <span class="batch-status" id="batchCopyStatus" role="status" aria-live="polite"></span>
+      </div>
+      <textarea id="aiTuningInput" placeholder='貼上 ChatGPT 回傳的 JSON 微調結果（支援 ```json ... ``` 格式）…'></textarea>
+      <div class="row" style="margin:8px 0 0">
+        <button type="button" class="primary" id="applyAiTuningBtn">套用微調</button>
+        <button type="button" id="resetAiTuningBtn">重設微調</button>
+        <span class="batch-status" id="aiTuningStatus" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+
     <details class="backup-box">
       <summary>資料備份與匯入（JSON）</summary>
       <p class="muted" style="font-size:13px">可將本機練習紀錄、個人拆碼筆記與偏好設定匯出成 JSON 檔保存，或匯入備份檔合併紀錄（依每輪識別碼自動去重，保留最近 2000 輪）。</p>
@@ -340,6 +428,8 @@
   <footer>每字用時包含思考、按鍵和選字。修正次數只記錄已選定但不吻合的中文字，輸入字碼及選字期間不記錯。頁面無法判斷你實際用了哪種輸入法，請自行選用倉頡。<br>切換視窗或休息也會計入時間。新成績儲存在目前瀏覽器，紀錄保留最近2000輪；不會自動匯入舊對話成績或跨裝置同步。</footer>
 </main>
 <script src="cangjie-dict.js"></script>
+<script src="zh-articles.js"></script>
+<script src="zh-recommender.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 
@@ -390,7 +480,7 @@ const RADICAL_GROUPS = [
 ];
 
 const STORE_KEY = 'cangjie-practice-rewards-v1';
-const DEFAULT_PREFS = {hideClock:false, zenMode:false, sound:true, stuckNudge:true, showKeyboard:true, dailyGoal:3, examDate:'2026-12-23', cjVersion:'cj3'};
+const DEFAULT_PREFS = {hideClock:false, zenMode:false, sound:true, stuckNudge:true, showKeyboard:true, autoOpenFiveColor:false, dailyGoal:3, examDate:'2026-12-23', cjVersion:'cj3'};
 const tiers = [
   {name:'新芽', average:0,  minimum:0,  errors:Infinity},
   {name:'學徒', average:15, minimum:12, errors:5},
@@ -415,6 +505,9 @@ let corrections = 0;
 let combo = 0;
 let maxCombo = 0;
 let stuckShown = false;
+let skipPaused = false;
+let skipPausedAt = 0;
+let skipElapsedMs = 0;
 let lastRejected = '';
 const keyFlashTimers = new Map();
 let timer = null;
@@ -432,7 +525,12 @@ let lastRoundNewSprintTier = null;
 let lastRoundVocabDelta = 0;
 let lastRoundLearnedTotal = 0;
 let reportBase = '';
-let progressData = {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}};
+let activeArticleId = null;
+let zhIndexedArticles = [];
+let zhRecommendedList = [];
+let zhSelectedArticleId = null;
+let zhFocusGroup = 'auto';
+let progressData = {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}, aiTuning:null, customArticles:[], recentArticleIds:[], lastBatchExportTs:0};
 
 function makeId(){
   if(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'){
@@ -561,10 +659,35 @@ function sanitizePrefs(raw){
     sound: typeof p.sound === 'boolean' ? p.sound : DEFAULT_PREFS.sound,
     stuckNudge: typeof p.stuckNudge === 'boolean' ? p.stuckNudge : DEFAULT_PREFS.stuckNudge,
     showKeyboard: typeof p.showKeyboard === 'boolean' ? p.showKeyboard : DEFAULT_PREFS.showKeyboard,
+    autoOpenFiveColor: typeof p.autoOpenFiveColor === 'boolean' ? p.autoOpenFiveColor : DEFAULT_PREFS.autoOpenFiveColor,
     dailyGoal: goal,
     examDate,
     cjVersion
   };
+}
+
+function sanitizeCustomArticles(raw){
+  if(!Array.isArray(raw))return [];
+  const out = [];
+  for(const item of raw){
+    if(!item || typeof item !== 'object' || typeof item.text !== 'string')continue;
+    const text = item.text.trim().slice(0, 1200);
+    if(extractHanChars(text).length < 10)continue;
+    out.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 80) : 'custom-' + makeId(),
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 80) : '自訂 ACO 文章',
+      category: typeof item.category === 'string' && item.category.trim() ? item.category.trim().slice(0, 20) : '自訂文章',
+      source: '用戶新增',
+      text
+    });
+    if(out.length >= 120)break;
+  }
+  return out;
+}
+
+function sanitizeRecentArticleIds(raw){
+  if(!Array.isArray(raw))return [];
+  return raw.filter(x => typeof x === 'string' && x.trim()).slice(0, 12);
 }
 
 function parseProgressPayload(raw){
@@ -576,7 +699,13 @@ function parseProgressPayload(raw){
   const charStats = sanitizeCharStats(raw.charStats);
   const charNotes = sanitizeCharNotes(raw.charNotes);
   const prefs = sanitizePrefs(raw.prefs);
-  return {xp: raw.xp, rounds: raw.rounds, history, charStats, charNotes, prefs};
+  const aiTuning = raw.aiTuning && typeof window !== 'undefined' && window.ZhRecommender
+    ? window.ZhRecommender.parseChatGptTuningJson(typeof raw.aiTuning === 'string' ? raw.aiTuning : JSON.stringify(raw.aiTuning))
+    : (raw.aiTuning && typeof raw.aiTuning === 'object' ? raw.aiTuning : null);
+  const customArticles = sanitizeCustomArticles(raw.customArticles);
+  const recentArticleIds = sanitizeRecentArticleIds(raw.recentArticleIds);
+  const lastBatchExportTs = Number.isFinite(raw.lastBatchExportTs) && raw.lastBatchExportTs > 0 ? raw.lastBatchExportTs : 0;
+  return {xp: raw.xp, rounds: raw.rounds, history, charStats, charNotes, prefs, aiTuning, customArticles, recentArticleIds, lastBatchExportTs};
 }
 
 function readProgress(){
@@ -588,7 +717,7 @@ function readProgress(){
   }catch{
     storageAvailable = false;
   }
-  return {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}};
+  return {xp:0, rounds:0, history:[], charStats:{}, charNotes:{}, prefs:{...DEFAULT_PREFS}, aiTuning:null, customArticles:[], recentArticleIds:[], lastBatchExportTs:0};
 }
 
 function saveProgress(){
@@ -826,34 +955,31 @@ function buildFiveColorChips(code){
 function renderCodePreview(containerId, ch){
   const el = $(containerId);
   if(!el)return;
-  const code = lookupCangjie(ch);
-  if(!code){
+  const isCj5 = progressData.prefs.cjVersion === 'cj5';
+  const cj3Code = lookupCangjie(ch, 'cj3');
+  const cj5Code = lookupCangjie(ch, 'cj5');
+  const primaryCode = isCj5 ? (cj5Code || cj3Code) : (cj3Code || cj5Code);
+  if(!primaryCode){
     el.replaceChildren();
     el.hidden = true;
     return;
   }
-  const ver = progressData.prefs.cjVersion === 'cj5' ? '五代' : '三代';
-  const label = document.createElement('small');
-  label.className = 'muted';
-  label.textContent = `${ver}拆碼：`;
-  el.replaceChildren(label, buildFiveColorChips(code));
-  if(ch === '致' || ch === '誤' || ch === '號'){
-    const note = document.createElement('small');
-    note.className = 'muted';
-    note.style.flexBasis = '100%';
-    note.textContent = ch === '號'
-      ? '此字有兩個有效碼：RSYPU（口尸卜心山）、RSYPN（口尸卜心弓）。用你實際輸入法可出「號」的碼即可。'
-      : ch === '誤'
-      ? '此字有兩個常見有效碼：YRRVK（卜口口女大）、YRRMK（卜口口一大）。屬字形／收碼差異；用你實際輸入法可出「誤」的碼即可。'
-      : '此字已校對：MGOK（一土人大）；另有 MGHE 編碼，請以實際輸入法可用碼為準。';
-    const link = document.createElement('a');
-    link.href = 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = ' 倉頡王查字';
-    note.append(link);
-    el.append(note);
+  const makeRow = (labelText, codeText) => {
+    const row = document.createElement('div');
+    row.className = 'code-preview-row';
+    const label = document.createElement('small');
+    label.className = 'muted';
+    label.textContent = labelText;
+    row.append(label, buildFiveColorChips(codeText));
+    return row;
+  };
+  const rows = [
+    makeRow(isCj5 ? '倉頡五代：' : 'Windows 倉頡（三代）：', primaryCode)
+  ];
+  if(cj3Code && cj5Code && cj3Code !== cj5Code){
+    rows.push(makeRow(isCj5 ? 'Windows 內置三代：' : '另見五代：', isCj5 ? cj3Code : cj5Code));
   }
+  el.replaceChildren(...rows);
   el.hidden = false;
 }
 
@@ -1338,6 +1464,8 @@ function renderProgress(){
   renderAchievements();
   renderWeakChars();
   renderWeakKeys();
+  if(typeof renderZhArticleSystem === 'function') renderZhArticleSystem();
+  if(typeof renderBatchTuningPanel === 'function') renderBatchTuningPanel();
   renderHistory();
 
   $('storageNote').textContent = storageAvailable
@@ -1529,8 +1657,20 @@ function applyCharStats(runRecords, direction = 1){
 
 function recordRound(seconds){
   const savedPrefs = progressData.prefs;
+  const savedAiTuning = progressData.aiTuning || null;
+  const savedCustomArticles = progressData.customArticles || [];
+  const savedRecentIds = progressData.recentArticleIds || [];
+  const savedBatchTs = progressData.lastBatchExportTs || 0;
   progressData = readProgress();
   progressData.prefs = savedPrefs;
+  if(savedAiTuning) progressData.aiTuning = savedAiTuning;
+  if(savedCustomArticles.length) progressData.customArticles = savedCustomArticles;
+  progressData.recentArticleIds = savedRecentIds;
+  if(savedBatchTs) progressData.lastBatchExportTs = savedBatchTs;
+  if(activeArticleId){
+    progressData.recentArticleIds = [activeArticleId, ...progressData.recentArticleIds.filter(id => id !== activeArticleId)].slice(0, 12);
+    activeArticleId = null;
+  }
   const prevVocab = estimateVocabulary(progressData);
   const prevUnlocked = new Set(computeAchievements(progressData).filter(b => b.unlocked).map(b => b.id));
   const prevSprint = computeTodaySprint(progressData);
@@ -1737,14 +1877,21 @@ function start(){
   combo = 0;
   maxCombo = 0;
   stuckShown = false;
+  skipPaused = false;
+  skipPausedAt = 0;
+  skipElapsedMs = 0;
   lastRejected = '';
   composing = false;
   running = false;
   preparing = true;
   clearInterval(timer);
+  $('entry').disabled = false;
   $('skip').disabled = true;
+  $('skip').textContent = '跳過這個字（Esc）';
   $('skip').classList.remove('skip-highlight');
   show('stuckNudge', false);
+  show('skipAnswerBox', false);
+  if(typeof clearPracticeAnswerKeys === 'function') clearPracticeAnswerKeys();
   show('peekNoteBtn', false);
   show('peekNoteBox', false);
   show('practiceRadicals', false);
@@ -1779,7 +1926,14 @@ function begin(){
   preparing = false;
   running = true;
   stuckShown = false;
+  skipPaused = false;
+  skipPausedAt = 0;
+  skipElapsedMs = 0;
+  $('entry').disabled = false;
+  show('skipAnswerBox', false);
+  if(typeof clearPracticeAnswerKeys === 'function') clearPracticeAnswerKeys();
   $('skip').disabled = false;
+  $('skip').textContent = '跳過這個字（Esc）';
   $('entry').value = '';
   $('entry').placeholder = '輸入上方的字';
   $('phaseBadge').textContent = '計時中';
@@ -1793,16 +1947,7 @@ function begin(){
   fingerRunId = 'zh-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
   $('clock').textContent = '0.0 秒';
   $('wordClock').textContent = '0.0 秒';
-  timer = setInterval(() => {
-    const now = performance.now();
-    $('clock').textContent = ((now - started) / 1000).toFixed(1) + ' 秒';
-    $('wordClock').textContent = ((now - wordStarted) / 1000).toFixed(1) + ' 秒';
-    if(running && progressData.prefs.stuckNudge && !stuckShown && (now - wordStarted) >= 12000){
-      stuckShown = true;
-      show('stuckNudge', true);
-      $('skip').classList.add('skip-highlight');
-    }
-  }, 100);
+  startPracticeClock();
   $('entry').focus();
 }
 
@@ -2152,6 +2297,11 @@ document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
     renderWeakKeys();
     if(!$('noteEditor').hidden && editingResultChar)renderCodePreview('noteCodePreview', editingResultChar);
     if(!$('weakNoteEditor').hidden && editingWeakChar)renderCodePreview('weakNoteCodePreview', editingWeakChar);
+    if(skipPaused && !$('skipAnswerBox').hidden && chars[index]){
+      const cj = lookupCangjie(chars[index]) || '';
+      renderCodePreview('skipAnswerCode', chars[index]);
+      highlightPracticeAnswerKeys(cj);
+    }
     if(!$('practice').hidden && (preparing || running))$('entry').focus();
   });
 });
@@ -2267,8 +2417,20 @@ $('breatheStop').onclick = stopBreathing;
 
 $('resultHint').addEventListener('change', () => {
   const savedPrefs = progressData.prefs;
+  const savedAiTuning = progressData.aiTuning || null;
+  const savedCustomArticles = progressData.customArticles || [];
+  const savedRecentIds = progressData.recentArticleIds || [];
+  const savedBatchTs = progressData.lastBatchExportTs || 0;
   progressData = readProgress();
   progressData.prefs = savedPrefs;
+  if(savedAiTuning) progressData.aiTuning = savedAiTuning;
+  if(savedCustomArticles.length) progressData.customArticles = savedCustomArticles;
+  progressData.recentArticleIds = savedRecentIds;
+  if(savedBatchTs) progressData.lastBatchExportTs = savedBatchTs;
+  if(activeArticleId){
+    progressData.recentArticleIds = [activeArticleId, ...progressData.recentArticleIds.filter(id => id !== activeArticleId)].slice(0, 12);
+    activeArticleId = null;
+  }
   const run = progressData.history.find(r => r.id === currentRunId);
   if(!run)return;
   run.hint = $('resultHint').checked;
@@ -2282,8 +2444,20 @@ $('historyFilter').addEventListener('change', renderHistory);
 
 $('discard').onclick = () => {
   const savedPrefs = progressData.prefs;
+  const savedAiTuning = progressData.aiTuning || null;
+  const savedCustomArticles = progressData.customArticles || [];
+  const savedRecentIds = progressData.recentArticleIds || [];
+  const savedBatchTs = progressData.lastBatchExportTs || 0;
   progressData = readProgress();
   progressData.prefs = savedPrefs;
+  if(savedAiTuning) progressData.aiTuning = savedAiTuning;
+  if(savedCustomArticles.length) progressData.customArticles = savedCustomArticles;
+  progressData.recentArticleIds = savedRecentIds;
+  if(savedBatchTs) progressData.lastBatchExportTs = savedBatchTs;
+  if(activeArticleId){
+    progressData.recentArticleIds = [activeArticleId, ...progressData.recentArticleIds.filter(id => id !== activeArticleId)].slice(0, 12);
+    activeArticleId = null;
+  }
   const run = progressData.history.find(r => r.id === currentRunId);
   if(!run)return;
   progressData.history = progressData.history.filter(r => r.id !== currentRunId);
@@ -2373,17 +2547,127 @@ $('beginBtn').onclick = () => {
   $('entry').value = '';
   begin();
 };
-$('skip').onclick = () => advance(true);
+$('skip').onclick = () => (skipPaused ? confirmSkipContinue() : pauseSkipAndShowAnswer());
+$('continueAfterSkipBtn').onclick = confirmSkipContinue;
+
+function startPracticeClock(){
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if(!running || skipPaused)return;
+    const now = performance.now();
+    $('clock').textContent = ((now - started) / 1000).toFixed(1) + ' 秒';
+    $('wordClock').textContent = ((now - wordStarted) / 1000).toFixed(1) + ' 秒';
+    if(running && progressData.prefs.stuckNudge && !stuckShown && (now - wordStarted) >= 12000){
+      stuckShown = true;
+      show('stuckNudge', true);
+      $('skip').classList.add('skip-highlight');
+    }
+  }, 100);
+}
+
+function clearPracticeAnswerKeys(){
+  const kb = $('practiceKeyboard');
+  if(!kb || !kb.querySelectorAll)return;
+  kb.querySelectorAll('.kbd-key').forEach(el => {
+    el.classList.remove('kbd-ans-1', 'kbd-ans-2', 'kbd-ans-3', 'kbd-ans-4', 'kbd-ans-5');
+  });
+}
+
+function highlightPracticeAnswerKeys(code){
+  clearPracticeAnswerKeys();
+  if(!code)return;
+  const kb = $('practiceKeyboard');
+  if(!kb || !kb.querySelector)return;
+  Array.from(String(code).toLowerCase()).forEach((k, idx) => {
+    const el = kb.querySelector(`[data-kbd-key="${k}"]`);
+    if(el) el.classList.add(`kbd-ans-${Math.min(5, idx + 1)}`);
+  });
+}
+
+function pauseSkipAndShowAnswer(){
+  if(!running || composing || skipPaused)return;
+  skipPaused = true;
+  skipPausedAt = performance.now();
+  skipElapsedMs = Math.max(0, skipPausedAt - wordStarted);
+  clearInterval(timer);
+  resetInputValidation();
+  $('entry').value = '';
+  $('entry').disabled = true;
+
+  const ch = chars[index];
+  const code = lookupCangjie(ch) || '';
+  const fcUrl = typeof window !== 'undefined' && window.ZhRecommender && window.ZhRecommender.buildFiveColorUrl
+    ? window.ZhRecommender.buildFiveColorUrl(ch)
+    : 'https://cangjieking.com/倉頡字典?char=' + encodeURIComponent(ch || '');
+  $('skipAnswerTitle').textContent = `「${ch}」的 Windows 內置倉頡拆碼（計時已暫停）`;
+  if($('skipCharTile')) $('skipCharTile').textContent = ch || '';
+  renderCodePreview('skipAnswerCode', ch);
+  if(!code){
+    $('skipAnswerCode').textContent = '此字未收錄於內置字庫。';
+    $('skipAnswerCode').hidden = false;
+  }
+  const link = $('skipFiveColorLink');
+  if(link){
+    link.href = fcUrl;
+    link.textContent = `查看「${ch}」真正五色字 ↗`;
+  }
+  highlightPracticeAnswerKeys(code);
+  if(progressData.prefs && progressData.prefs.autoOpenFiveColor && typeof window !== 'undefined' && typeof window.open === 'function'){
+    try{
+      const win = window.open(fcUrl, 'cangjie_fivecolor');
+      if(win && typeof win.focus === 'function') win.focus();
+    }catch{}
+  }
+  const note = progressData.charNotes && progressData.charNotes[ch];
+  if(note){
+    $('skipAnswerNote').textContent = `我的拆碼筆記：${note}`;
+    show('skipAnswerNote', true);
+  }else{
+    show('skipAnswerNote', false);
+  }
+  show('stuckNudge', false);
+  show('skipAnswerBox', true);
+  $('phaseBadge').textContent = '查看答案（已暫停）';
+  $('phaseBadge').className = 'phase-badge prep';
+  $('skip').textContent = '繼續下一字（Enter）';
+  setStatus('已暫停計時，看清拆碼後按 Enter、空白鍵、Esc 或按鈕繼續下一字。', 'warn');
+  $('continueAfterSkipBtn').focus();
+}
+
+function confirmSkipContinue(){
+  if(!running || !skipPaused)return;
+  const pauseDuration = Math.max(0, performance.now() - skipPausedAt);
+  started += pauseDuration;
+  wordStarted = performance.now() - skipElapsedMs;
+  skipPaused = false;
+  skipPausedAt = 0;
+  skipElapsedMs = 0;
+  show('skipAnswerBox', false);
+  clearPracticeAnswerKeys();
+  $('entry').disabled = false;
+  $('skip').textContent = '跳過這個字（Esc）';
+  $('phaseBadge').textContent = '計時中';
+  $('phaseBadge').className = 'phase-badge live';
+  startPracticeClock();
+  advance(true);
+}
 
 document.addEventListener('keydown', e => {
-  if(!$('practice').hidden && (preparing || running) && progressData.prefs.showKeyboard && !e.ctrlKey && !e.altKey && !e.metaKey){
+  if(!$('practice').hidden && (preparing || running) && !skipPaused && progressData.prefs.showKeyboard && !e.ctrlKey && !e.altKey && !e.metaKey){
     const km = /^Key([A-Z])$/.exec(e.code || '');
     if(km)flashPracticeKey(km[1].toLowerCase());
   }
   if(!running || $('practice').hidden || composing || e.isComposing || e.keyCode === 229 || e.repeat)return;
+  if(skipPaused){
+    if(e.key === 'Enter' || e.key === ' ' || e.key === 'Escape'){
+      e.preventDefault();
+      confirmSkipContinue();
+    }
+    return;
+  }
   if(e.key === 'Escape'){
     e.preventDefault();
-    advance(true);
+    pauseSkipAndShowAnswer();
   }
 });
 
@@ -2391,6 +2675,13 @@ $('cancel').onclick = () => {
   resetInputValidation();
   running = false;
   preparing = false;
+  skipPaused = false;
+  skipPausedAt = 0;
+  skipElapsedMs = 0;
+  $('entry').disabled = false;
+  show('skipAnswerBox', false);
+  clearPracticeAnswerKeys();
+  $('skip').textContent = '跳過這個字（Esc）';
   clearInterval(timer);
   show('practice', false);
   show('setup', true);
@@ -2544,7 +2835,11 @@ $('importJsonFile').addEventListener('change', async e => {
       history: mergedHistory,
       charStats: mergedStats,
       charNotes: mergedNotes,
-      prefs: existing.prefs
+      prefs: existing.prefs,
+      aiTuning: existing.aiTuning || incoming.aiTuning || null,
+      customArticles: sanitizeCustomArticles([...(existing.customArticles || []), ...(incoming.customArticles || [])]),
+      recentArticleIds: sanitizeRecentArticleIds([...(existing.recentArticleIds || []), ...(incoming.recentArticleIds || [])]),
+      lastBatchExportTs: Math.max(existing.lastBatchExportTs || 0, incoming.lastBatchExportTs || 0)
     };
     saveProgress();
     renderProgress();
@@ -2554,6 +2849,310 @@ $('importJsonFile').addEventListener('change', async e => {
   }
 });
 
+// ACO Government Article Recommender & Batch ChatGPT Fine-Tuning
+function getZhLookup(){
+  return ch => lookupCangjie(ch, (progressData.prefs && progressData.prefs.cjVersion) || 'cj3');
+}
+
+function getAllZhSourceArticles(){
+  const base = Array.isArray(window.ZH_ACO_ARTICLES) ? window.ZH_ACO_ARTICLES : [];
+  const custom = Array.isArray(progressData.customArticles) ? progressData.customArticles : [];
+  return [...custom, ...base];
+}
+
+function rebuildZhArticleIndex(){
+  if(!window.ZhRecommender)return;
+  zhIndexedArticles = window.ZhRecommender.indexChineseArticles(getAllZhSourceArticles(), getZhLookup());
+}
+
+function getRecentCharCounts(){
+  const counts = {};
+  const recent = (progressData.history || []).slice(-6);
+  for(const run of recent){
+    for(const ch of extractHanChars(run.prompt || '')){
+      counts[ch] = (counts[ch] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+function populateZhGroupFocusSelect(){
+  const sel = $('zhGroupFocusSelect');
+  if(!sel || !window.ZhRecommender)return;
+  const prev = zhFocusGroup;
+  sel.replaceChildren();
+  const add = (val, label) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    sel.append(opt);
+  };
+  add('auto', '自動推薦（弱項75%+少練25%）');
+  add('all', '全部文章');
+  for(const g of window.ZhRecommender.ZH_WORD_GROUPS){
+    add(g.id, `專練：${g.label}`);
+  }
+  sel.value = prev;
+}
+
+function renderZhArticleMeta(){
+  const meta = $('zhArticleMeta');
+  if(!meta)return;
+  const art = zhRecommendedList.find(a => a.id === zhSelectedArticleId) || zhRecommendedList[0] || null;
+  if(!art){
+    meta.textContent = '暫無符合的 ACO 文章，請點「+ 貼上文章」新增。';
+    return;
+  }
+  meta.replaceChildren();
+  for(const g of (art.matchedGroups || [])){
+    const span = document.createElement('span');
+    span.className = 'zh-tag' + (g.status === 'weak' ? ' is-weak' : g.status === 'low-sample' ? ' is-low' : '');
+    span.textContent = `${g.label} ${g.pct}%`;
+    meta.append(span);
+  }
+  if(art.matchedWeakChars && art.matchedWeakChars.length){
+    const wSpan = document.createElement('span');
+    wSpan.className = 'zh-tag is-char';
+    wSpan.textContent = `弱字：${art.matchedWeakChars.slice(0, 4).join('')}`;
+    meta.append(wSpan);
+  }
+  const info = document.createElement('span');
+  info.textContent = `${art.category || '政府公文'} · ${art.hanCount} 字 · 共 ${zhIndexedArticles.length} 篇`;
+  meta.append(info);
+}
+
+function renderNextRecommendedPreview(){
+  const titleEl = $('nextRecommendedTitle');
+  const metaEl = $('nextRecommendedMeta');
+  const btn = $('nextRecommendedResultBtn');
+  if(!titleEl || !metaEl || !btn)return;
+  const next = zhRecommendedList[0] || null;
+  if(!next){
+    titleEl.textContent = '暫無下一篇推薦文章';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  titleEl.textContent = `下一篇：${next.title}`;
+  metaEl.textContent = `${next.category || '政府公文'} · ${next.hanCount} 字` + (next.summary ? ` · ${next.summary}` : '');
+}
+
+function renderZhArticleSystem(selectTop = false){
+  if(!window.ZhRecommender || !$('zhArticleBox'))return;
+  if(!zhIndexedArticles.length) rebuildZhArticleIndex();
+
+  const perf = window.ZhRecommender.computeGroupPerformance(progressData.charStats, getZhLookup(), progressData.aiTuning);
+  const chipWrap = $('zhGroupChips');
+  if(chipWrap){
+    chipWrap.replaceChildren(...perf.groups.map(g => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const cls = g.status === 'weak' ? ' is-weak' : g.status === 'low-sample' ? ' is-low' : g.status === 'good' ? ' is-good' : '';
+      btn.className = 'zh-group-chip' + cls + (zhFocusGroup === g.id ? ' is-active' : '');
+      const mult = g.tuningMultiplier !== 1 ? ` ×${g.tuningMultiplier.toFixed(1)}` : '';
+      btn.textContent = `${g.shortLabel} ${g.attempts}次${mult}`;
+      btn.title = `${g.label}：${g.attempts}次 / ${g.distinctChars}字 / 均${g.avgSec.toFixed(1)}s / 錯${g.corrections} / 跳${g.skipped}（點擊專練此組）`;
+      btn.addEventListener('click', () => {
+        zhFocusGroup = zhFocusGroup === g.id ? 'auto' : g.id;
+        $('zhGroupFocusSelect').value = zhFocusGroup;
+        renderZhArticleSystem(true);
+      });
+      return btn;
+    }));
+  }
+
+  const badge = $('zhTuningBadge');
+  if(badge){
+    badge.hidden = !(progressData.aiTuning && progressData.aiTuning.updatedAt);
+  }
+
+  zhRecommendedList = window.ZhRecommender.recommendChineseArticles(
+    zhIndexedArticles,
+    progressData.charStats,
+    getZhLookup(),
+    {
+      focusGroup: zhFocusGroup,
+      aiTuning: progressData.aiTuning,
+      recentArticleIds: progressData.recentArticleIds || [],
+      recentCharCounts: getRecentCharCounts(),
+      limit: 120
+    }
+  );
+
+  const sel = $('zhArticleSelect');
+  if(sel){
+    sel.replaceChildren(...zhRecommendedList.map(a => {
+      const opt = document.createElement('option');
+      opt.value = a.id;
+      opt.textContent = a.summary ? `${a.title} — ${a.summary}` : a.title;
+      return opt;
+    }));
+    if(!selectTop && zhSelectedArticleId && zhRecommendedList.some(a => a.id === zhSelectedArticleId)){
+      sel.value = zhSelectedArticleId;
+    }else if(zhRecommendedList.length){
+      zhSelectedArticleId = zhRecommendedList[0].id;
+      sel.value = zhSelectedArticleId;
+    }
+  }
+  renderZhArticleMeta();
+  renderNextRecommendedPreview();
+}
+
+function startRecommendedZhArticle(article){
+  if(!article)return;
+  activeArticleId = article.id;
+  zhSelectedArticleId = article.id;
+  $('prompt').value = article.text;
+  updatePromptMeta();
+  start();
+}
+
+function renderBatchTuningPanel(){
+  const summaryEl = $('batchSummaryText');
+  const aiEl = $('aiTuningSummary');
+  if(!summaryEl || !aiEl)return;
+  const since = progressData.lastBatchExportTs || 0;
+  const unexported = (progressData.history || []).filter(r => r.date > since).length;
+  summaryEl.textContent = since > 0 ? `上次匯出後新增：${unexported} 輪` : `可匯出：${(progressData.history || []).length} 輪`;
+
+  if(progressData.aiTuning && progressData.aiTuning.updatedAt){
+    const t = progressData.aiTuning;
+    const parts = [];
+    if(t.summary) parts.push(`ChatGPT 建議：${t.summary}`);
+    if(t.focusChars && t.focusChars.length) parts.push(`優先字：${t.focusChars.slice(0, 12).join('')}`);
+    if(t.avoidChars && t.avoidChars.length) parts.push(`暫減權重：${t.avoidChars.slice(0, 10).join('')}`);
+    if(t.preferredCategories && t.preferredCategories.length) parts.push(`偏重類別：${t.preferredCategories.join('、')}`);
+    aiEl.textContent = parts.join(' ｜ ') || '已套用自訂字組權重。';
+    aiEl.hidden = false;
+  }else{
+    aiEl.hidden = true;
+    aiEl.textContent = '';
+  }
+}
+
+function wireZhArticleControls(){
+  if(!$('zhArticleBox') || !window.ZhRecommender)return;
+  populateZhGroupFocusSelect();
+
+  $('zhGroupFocusSelect').addEventListener('change', () => {
+    zhFocusGroup = $('zhGroupFocusSelect').value;
+    renderZhArticleSystem(true);
+  });
+  $('zhArticleSelect').addEventListener('change', () => {
+    zhSelectedArticleId = $('zhArticleSelect').value;
+    renderZhArticleMeta();
+  });
+  $('startZhRecBtn').addEventListener('click', () => {
+    const art = zhRecommendedList.find(a => a.id === zhSelectedArticleId) || zhRecommendedList[0];
+    startRecommendedZhArticle(art);
+  });
+  $('nextZhRecBtn').addEventListener('click', () => {
+    if(!zhRecommendedList.length)return;
+    const idx = zhRecommendedList.findIndex(a => a.id === zhSelectedArticleId);
+    const next = zhRecommendedList[(idx + 1) % zhRecommendedList.length];
+    zhSelectedArticleId = next.id;
+    $('zhArticleSelect').value = next.id;
+    renderZhArticleMeta();
+    $('prompt').value = next.text;
+    updatePromptMeta();
+  });
+  $('nextRecommendedResultBtn').addEventListener('click', () => {
+    stopBreathing();
+    renderZhArticleSystem(true);
+    startRecommendedZhArticle(zhRecommendedList[0]);
+  });
+  $('jumpBatchTuningBtn').addEventListener('click', () => {
+    stopBreathing();
+    show('ranking', true);
+    renderBatchTuningPanel();
+    $('batchTuningBox').scrollIntoView({behavior:'smooth', block:'center'});
+  });
+  $('toggleAddZhArticleBtn').addEventListener('click', () => {
+    const form = $('zhAddArticleForm');
+    form.hidden = !form.hidden;
+    if(!form.hidden) $('zhNewArticleText').focus();
+  });
+  $('cancelZhArticleBtn').addEventListener('click', () => {
+    $('zhAddArticleForm').hidden = true;
+  });
+  $('saveZhArticleBtn').addEventListener('click', () => {
+    const raw = $('zhNewArticleText').value || '';
+    const baseTitle = $('zhNewArticleTitle').value.trim();
+    const category = $('zhNewArticleCategory').value || '自訂文章';
+    const blocks = raw.split(/\n\s*\n+/).map(x => x.trim()).filter(x => extractHanChars(x).length >= 10);
+    if(!blocks.length){
+      $('zhNewArticleText').focus();
+      return;
+    }
+    const created = blocks.map((text, i) => ({
+      id: 'custom-' + makeId(),
+      title: baseTitle ? (blocks.length > 1 ? `${baseTitle} (${i + 1})` : baseTitle) : `${category}自訂文章 ${i + 1}`,
+      category,
+      source: '用戶新增',
+      text: text.slice(0, 1200)
+    }));
+    progressData.customArticles = sanitizeCustomArticles([...created, ...(progressData.customArticles || [])]);
+    saveProgress();
+    rebuildZhArticleIndex();
+    zhSelectedArticleId = created[0].id;
+    renderZhArticleSystem(false);
+    $('prompt').value = created[0].text;
+    updatePromptMeta();
+    $('zhNewArticleTitle').value = '';
+    $('zhNewArticleText').value = '';
+    $('zhAddArticleForm').hidden = true;
+  });
+
+  $('copyBatchChatGptBtn').addEventListener('click', async () => {
+    const text = window.ZhRecommender.buildChatGptBatchPrompt(progressData, getZhLookup(), {
+      sinceTs: progressData.lastBatchExportTs || 0,
+      maxRounds: 30
+    });
+    const statusEl = $('batchCopyStatus');
+    try{
+      await navigator.clipboard.writeText(text);
+      progressData.lastBatchExportTs = Date.now();
+      saveProgress();
+      renderBatchTuningPanel();
+      statusEl.textContent = '已複製精簡批次數據！貼給 ChatGPT 分析後，把 JSON 貼回下方。';
+      statusEl.className = 'batch-status ok';
+    }catch{
+      $('aiTuningInput').value = text;
+      $('aiTuningInput').focus();
+      $('aiTuningInput').select();
+      statusEl.textContent = '瀏覽器阻擋自動複製，已填入下方框，請按 Ctrl+C 複製。';
+      statusEl.className = 'batch-status err';
+    }
+  });
+
+  $('applyAiTuningBtn').addEventListener('click', () => {
+    const statusEl = $('aiTuningStatus');
+    const parsed = window.ZhRecommender.parseChatGptTuningJson($('aiTuningInput').value);
+    if(!parsed){
+      statusEl.textContent = '找不到有效的 JSON 微調格式，請貼上 ChatGPT 回傳的 ```json``` 區塊。';
+      statusEl.className = 'batch-status err';
+      return;
+    }
+    progressData.aiTuning = parsed;
+    saveProgress();
+    $('aiTuningInput').value = '';
+    renderZhArticleSystem(true);
+    renderBatchTuningPanel();
+    statusEl.textContent = '已套用 ChatGPT 微調權重與重點字，推薦列表已重新排序！';
+    statusEl.className = 'batch-status ok';
+  });
+
+  $('resetAiTuningBtn').addEventListener('click', () => {
+    progressData.aiTuning = null;
+    saveProgress();
+    renderZhArticleSystem(true);
+    renderBatchTuningPanel();
+    const statusEl = $('aiTuningStatus');
+    statusEl.textContent = '已重設為預設權重（弱項 75% + 少練 25%）。';
+    statusEl.className = 'batch-status ok';
+  });
+}
+
 // Initialize radical cheat cards, QWERTY keyboards & state
 $('setupKeyboard').replaceChildren(buildQwertyKeyboard({interactive:true}));
 $('practiceKeyboard').replaceChildren(buildQwertyKeyboard({interactive:false}));
@@ -2562,6 +3161,8 @@ $('practiceRadicals').replaceChildren(buildRadicalGrid());
 $('resultRadicals').replaceChildren(buildRadicalGrid());
 
 progressData = readProgress();
+rebuildZhArticleIndex();
+wireZhArticleControls();
 updatePromptMeta();
 renderProgress();
 </script>
