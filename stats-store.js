@@ -40,42 +40,44 @@ export function classifyAccuracy(correct, wrong) {
   return { tier: 'bad', rate, total, label: 'Very wrong' };
 }
 
-function normalizeEntry(entry) {
-  if (!entry || typeof entry !== 'object') {
-    return {
-      correct: 0,
-      wrong: 0,
-      wrongFingers: {},
-      sessions: {
-        en: { correct: 0, wrong: 0 },
-        zh: { correct: 0, wrong: 0 },
-      },
-    };
-  }
-  const en = entry.sessions?.en || {};
-  const zh = entry.sessions?.zh || {};
+function normalizeCounts(entry) {
   const wrongFingers = {};
-  if (entry.wrongFingers && typeof entry.wrongFingers === 'object') {
+  if (entry?.wrongFingers && typeof entry.wrongFingers === 'object') {
     for (const [k, v] of Object.entries(entry.wrongFingers)) {
       const n = Math.max(0, Number(v) || 0);
-      if (n > 0) wrongFingers[k] = n;
+      if (n > 0 && Object.hasOwn(FINGERS, k)) wrongFingers[k] = n;
     }
   }
   return {
-    correct: Math.max(0, Number(entry.correct) || 0),
-    wrong: Math.max(0, Number(entry.wrong) || 0),
+    correct: Math.max(0, Number(entry?.correct) || 0),
+    wrong: Math.max(0, Number(entry?.wrong) || 0),
     wrongFingers,
+  };
+}
+
+function normalizeSession(raw) {
+  const counts = normalizeCounts(raw);
+  const total = counts.correct + counts.wrong;
+  // Older saves only know lifetime counts. Seed the trend with that language's
+  // own rate, and never infer a finger from a combined list of mistakes.
+  const recentErrorRate = Number.isFinite(raw?.recentErrorRate)
+    ? Math.max(0, Math.min(1, raw.recentErrorRate))
+    : total ? counts.wrong / total : 0;
+  return { ...counts, recentErrorRate };
+}
+
+function normalizeEntry(entry) {
+  return {
+    ...normalizeCounts(entry),
     sessions: {
-      en: {
-        correct: Math.max(0, Number(en.correct) || 0),
-        wrong: Math.max(0, Number(en.wrong) || 0),
-      },
-      zh: {
-        correct: Math.max(0, Number(zh.correct) || 0),
-        wrong: Math.max(0, Number(zh.wrong) || 0),
-      },
+      en: normalizeSession(entry?.sessions?.en),
+      zh: normalizeSession(entry?.sessions?.zh),
     },
   };
+}
+
+function selectScope(entry, sessionType) {
+  return sessionType === 'en' || sessionType === 'zh' ? entry?.sessions?.[sessionType] : entry;
 }
 
 export function normalizeStats(raw) {
@@ -104,37 +106,93 @@ export function recordKeyResult(stats, { code, status, predictedFinger = null, s
   if (status !== 'correct' && status !== 'wrong') return false;
 
   if (!stats.byKey || typeof stats.byKey !== 'object') stats.byKey = {};
-  if (!stats.byKey[code]) stats.byKey[code] = normalizeEntry(null);
-  const entry = stats.byKey[code];
+  const entry = normalizeEntry(stats.byKey[code]);
   const sType = sessionType === 'zh' ? 'zh' : 'en';
-  if (!entry.sessions) {
-    entry.sessions = {
-      en: { correct: 0, wrong: 0 },
-      zh: { correct: 0, wrong: 0 },
-    };
-  }
-  if (!entry.sessions[sType]) entry.sessions[sType] = { correct: 0, wrong: 0 };
-
-  if (status === 'correct') {
-    entry.correct += 1;
-    entry.sessions[sType].correct += 1;
-  } else {
-    entry.wrong += 1;
-    entry.sessions[sType].wrong += 1;
-    if (predictedFinger) {
-      if (!entry.wrongFingers) entry.wrongFingers = {};
-      entry.wrongFingers[predictedFinger] = (entry.wrongFingers[predictedFinger] || 0) + 1;
+  const session = entry.sessions[sType];
+  for (const bucket of [entry, session]) {
+    bucket[status] += 1;
+    if (status === 'wrong' && Object.hasOwn(FINGERS, predictedFinger)) {
+      bucket.wrongFingers[predictedFinger] = (bucket.wrongFingers[predictedFinger] || 0) + 1;
     }
   }
-
+  // Running average for the first 16 verified presses, then exponential
+  // smoothing. Keep lifetime accuracy exact and store no key sequence.
+  const window = Math.min(16, session.correct + session.wrong);
+  session.recentErrorRate += (Number(status === 'wrong') - session.recentErrorRate) / window;
+  stats.byKey[code] = entry;
   stats.updatedAt = new Date().toISOString();
   return true;
 }
 
+function largerSnapshot(a, b, preferB) {
+  const difference = (b.correct + b.wrong) - (a.correct + a.wrong);
+  return difference > 0 || (difference === 0 && preferB) ? b : a;
+}
+
+function mergeSession(a, b, preferB) {
+  const chosen = largerSnapshot(a, b, preferB);
+  const other = chosen === a ? b : a;
+  // An older client can save the same count without the newer per-language
+  // finger breakdown. Keep the richer map if all known labels agree.
+  if (a.correct === b.correct && a.wrong === b.wrong &&
+      Object.entries(chosen.wrongFingers).every(([id, n]) => other.wrongFingers[id] >= n)) {
+    return { ...chosen, wrongFingers: other.wrongFingers };
+  }
+  return chosen;
+}
+
+function unscopedCounts(entry) {
+  const { en, zh } = entry.sessions;
+  return {
+    correct: Math.max(0, entry.correct - en.correct - zh.correct),
+    wrong: Math.max(0, entry.wrong - en.wrong - zh.wrong),
+  };
+}
+
+function mergeFingerCounts(sessions, wrong, snapshots) {
+  const known = {};
+  let remaining = wrong;
+  for (const session of Object.values(sessions)) {
+    for (const [id, count] of Object.entries(session.wrongFingers)) {
+      known[id] = (known[id] || 0) + count;
+      remaining -= count;
+    }
+  }
+  if (remaining <= 0) return known;
+
+  // Old aggregate labels can overlap across saves. Keep just one compatible
+  // history after removing its scoped labels. Never assign it to a language.
+  let best = known;
+  let bestCount = 0;
+  for (const snapshot of snapshots) {
+    const combined = { ...known };
+    let count = 0;
+    for (const [id, total] of Object.entries(snapshot.wrongFingers)) {
+      let residual = total;
+      for (const lang of ['en', 'zh']) {
+        const source = snapshot.sessions[lang];
+        const chosen = sessions[lang];
+        const sameCounts = source.correct === chosen.correct && source.wrong === chosen.wrong;
+        // Remove superseded labels too: an old scoped prediction cannot become
+        // an unscoped mistake merely because a newer save disagrees with it.
+        residual -= Math.max(source.wrongFingers[id] || 0, sameCounts ? chosen.wrongFingers[id] || 0 : 0);
+      }
+      if (residual > 0) {
+        combined[id] = (combined[id] || 0) + residual;
+        count += residual;
+      }
+    }
+    if (count > bestCount && count <= remaining) {
+      best = combined;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 /**
- * Merge local and remote stats without double-counting reloads:
- * for each key, keeps the record with the larger total sample count
- * (breaking ties by most recent `updatedAt`).
+ * These are snapshots, not deltas. Keep the larger sample for each key and
+ * language independently, using the latest timestamp on equal totals.
  */
 export function mergeStats(localRaw, remoteRaw) {
   const local = normalizeStats(localRaw);
@@ -160,15 +218,15 @@ export function mergeStats(localRaw, remoteRaw) {
       merged.byKey[code] = r;
       continue;
     }
-    const lTotal = l.correct + l.wrong;
-    const rTotal = r.correct + r.wrong;
-    if (rTotal > lTotal) {
-      merged.byKey[code] = r;
-    } else if (lTotal > rTotal) {
-      merged.byKey[code] = l;
-    } else {
-      merged.byKey[code] = remoteTs > localTs ? r : l;
-    }
+    const preferRemote = remoteTs > localTs;
+    const en = mergeSession(l.sessions.en, r.sessions.en, preferRemote);
+    const zh = mergeSession(l.sessions.zh, r.sessions.zh, preferRemote);
+    const legacy = largerSnapshot(unscopedCounts(l), unscopedCounts(r), preferRemote);
+    const sessions = { en, zh };
+    const correct = en.correct + zh.correct + legacy.correct;
+    const wrong = en.wrong + zh.wrong + legacy.wrong;
+    const wrongFingers = mergeFingerCounts(sessions, wrong, preferRemote ? [r, l] : [l, r]);
+    merged.byKey[code] = { correct, wrong, wrongFingers, sessions };
   }
 
   merged.updatedAt =
@@ -179,9 +237,10 @@ export function mergeStats(localRaw, remoteRaw) {
 /**
  * Get classified stats for a single key code.
  */
-export function getKeySummary(stats, code) {
+export function getKeySummary(stats, code, sessionType) {
   const key = KEYS[code];
-  const entry = normalizeEntry(stats?.byKey?.[code]);
+  const aggregate = normalizeEntry(stats?.byKey?.[code]);
+  const entry = selectScope(aggregate, sessionType);
   const cls = classifyAccuracy(entry.correct, entry.wrong);
   const topWrongEntry = Object.entries(entry.wrongFingers).sort((a, b) => b[1] - a[1])[0] || null;
   return {
@@ -200,12 +259,12 @@ export function getKeySummary(stats, code) {
     wrongFingers: entry.wrongFingers,
     sessions: {
       en: {
-        ...entry.sessions.en,
-        total: entry.sessions.en.correct + entry.sessions.en.wrong,
+        ...aggregate.sessions.en,
+        total: aggregate.sessions.en.correct + aggregate.sessions.en.wrong,
       },
       zh: {
-        ...entry.sessions.zh,
-        total: entry.sessions.zh.correct + entry.sessions.zh.wrong,
+        ...aggregate.sessions.zh,
+        total: aggregate.sessions.zh.correct + aggregate.sessions.zh.wrong,
       },
     },
   };
@@ -214,7 +273,7 @@ export function getKeySummary(stats, code) {
 /**
  * Aggregate per-key accuracy stats across all 10 expected fingers.
  */
-export function computeFingerStats(stats) {
+export function computeFingerStats(stats, sessionType) {
   return FINGER_ORDER.map((fingerId) => {
     const meta = FINGERS[fingerId];
     let correct = 0;
@@ -223,7 +282,7 @@ export function computeFingerStats(stats) {
 
     for (const [code, key] of Object.entries(KEYS)) {
       if (!key.expectedFingers.includes(fingerId)) continue;
-      const entry = stats?.byKey?.[code];
+      const entry = selectScope(stats?.byKey?.[code], sessionType);
       if (!entry) continue;
       const c = Math.max(0, Number(entry.correct) || 0);
       const w = Math.max(0, Number(entry.wrong) || 0);
@@ -265,12 +324,12 @@ export function computeFingerStats(stats) {
 /**
  * Rank weakest keys where wrong > 0 using weakness score: wrong * (1 - rate + 0.25).
  */
-export function getWeakKeys(stats, { minSamples = 1, limit = 8 } = {}) {
+export function getWeakKeys(stats, { minSamples = 1, limit = 8, sessionType } = {}) {
   const rows = [];
   for (const [code, rawEntry] of Object.entries(stats?.byKey || {})) {
     const key = KEYS[code];
     if (!key) continue;
-    const entry = normalizeEntry(rawEntry);
+    const entry = selectScope(normalizeEntry(rawEntry), sessionType);
     const total = entry.correct + entry.wrong;
     if (total < minSamples || entry.wrong <= 0) continue;
     const cls = classifyAccuracy(entry.correct, entry.wrong);
@@ -305,7 +364,8 @@ export const RECOMMENDATION_WEIGHTS = {
 };
 
 /**
- * Rank English letter keys (A–Z) for personalized article recommendation.
+ * Rank letter keys (A–Z) for personalized article recommendation. Chinese
+ * input often has a much larger sample size, so use English by default.
  * Combines primary error severity (errorWeight = 0.75) with secondary
  * sample-size deficit (sampleWeight = 0.25) so weak keys drive selection
  * while untested/rare keys still get enough practice data.
@@ -314,6 +374,7 @@ export function getRecommendedKeyTargets(
   stats,
   {
     mode = 'auto',
+    sessionType = 'en',
     limit = 8,
     errorWeight = RECOMMENDATION_WEIGHTS.errorWeight,
     sampleWeight = RECOMMENDATION_WEIGHTS.sampleWeight,
@@ -322,33 +383,23 @@ export function getRecommendedKeyTargets(
   } = {}
 ) {
   const byKey = stats?.byKey || {};
-  let totalAllSamples = 0;
-  for (const [code, key] of Object.entries(KEYS)) {
-    if (!/^[a-z]$/.test(key.char)) continue;
-    const entry = normalizeEntry(byKey[code]);
-    totalAllSamples += entry.correct + entry.wrong;
-  }
-
-  if (totalAllSamples === 0 && !includeUntestedWhenEmpty && mode !== 'low-sample') {
-    return [];
-  }
-
+  let haveSamples = false;
   const rows = [];
   for (const [code, key] of Object.entries(KEYS)) {
     if (!/^[a-z]$/.test(key.char)) continue;
-    const entry = normalizeEntry(byKey[code]);
+    const entry = selectScope(normalizeEntry(byKey[code]), sessionType);
     const total = entry.correct + entry.wrong;
+    if (total > 0) haveSamples = true;
     const cls = classifyAccuracy(entry.correct, entry.wrong);
 
     let errorScore = 0;
     if (entry.wrong > 0) {
-      const smoothedErrorRate = entry.wrong / (total + 2);
-      const volumeFactor = Math.min(1, Math.log1p(entry.wrong) / Math.log1p(12));
-      let rawSeverity = Math.min(1, 0.65 * smoothedErrorRate + 0.35 * volumeFactor);
-      if (cls.tier === 'good') {
-        rawSeverity *= 0.2;
-      }
-      errorScore = errorWeight * rawSeverity;
+      const lifetime = entry.wrong / total;
+      const errorRate = 0.75 * (entry.recentErrorRate ?? lifetime) + 0.25 * lifetime;
+      // A single slip should trigger sampling, not outweigh a recurring issue.
+      // Taper continuously below the 15% error boundary of the green tier.
+      const evidence = (total / (total + 4)) * Math.min(1, entry.wrong / 2);
+      errorScore = errorWeight * Math.sqrt(errorRate) * evidence * Math.min(1, errorRate / 0.15);
     }
 
     const sampleDeficit = targetSamples > 0 ? Math.max(0, (targetSamples - total) / targetSamples) : 0;
@@ -365,11 +416,12 @@ export function getRecommendedKeyTargets(
       score = sampleScore;
       reason = 'low-sample';
     } else {
+      // Still sample a key after a lone slip. Reserve error priority for
+      // repeated mistakes; Errors Only remains available for every miss.
+      if (entry.wrong < 2 || errorScore < 0.05) errorScore = 0;
       score = errorScore + sampleScore;
-      if (score < 0.05) continue;
-      const hasError = errorScore >= 0.08;
-      const hasLowSample = sampleDeficit > 0;
-      reason = hasError && hasLowSample ? 'both' : hasError ? 'error' : 'low-sample';
+      if (score <= 0) continue;
+      if (sampleScore > 0) reason = errorScore > 0 ? 'both' : 'low-sample';
     }
 
     rows.push({
@@ -388,6 +440,18 @@ export function getRecommendedKeyTargets(
     });
   }
 
+  if (!haveSamples && !includeUntestedWhenEmpty && mode !== 'low-sample') return [];
+  if (mode === 'auto') {
+    // Budget each factor across the alphabet, so a dozen under-sampled keys
+    // cannot crowd an established weakness out of the selected passages.
+    const totalError = rows.reduce((sum, row) => sum + row.errorScore, 0);
+    const totalSample = rows.reduce((sum, row) => sum + row.sampleScore, 0);
+    for (const row of rows) {
+      if (totalError > errorWeight) row.errorScore *= errorWeight / totalError;
+      if (totalSample > sampleWeight) row.sampleScore *= sampleWeight / totalSample;
+      row.score = row.errorScore + row.sampleScore;
+    }
+  }
   rows.sort((a, b) => b.score - a.score || b.wrong - a.wrong || a.total - b.total);
   return rows.slice(0, limit);
 }
@@ -396,6 +460,8 @@ export function getRecommendedKeyTargets(
  * Totals across English ('en') and Chinese/IME ('zh') sessions.
  */
 export function getSessionTotals(stats) {
+  let allCorrect = 0;
+  let allWrong = 0;
   let enCorrect = 0;
   let enWrong = 0;
   let zhCorrect = 0;
@@ -403,6 +469,8 @@ export function getSessionTotals(stats) {
 
   for (const rawEntry of Object.values(stats?.byKey || {})) {
     const e = normalizeEntry(rawEntry);
+    allCorrect += e.correct;
+    allWrong += e.wrong;
     enCorrect += e.sessions.en.correct;
     enWrong += e.sessions.en.wrong;
     zhCorrect += e.sessions.zh.correct;
@@ -413,9 +481,9 @@ export function getSessionTotals(stats) {
     en: { correct: enCorrect, wrong: enWrong, total: enCorrect + enWrong },
     zh: { correct: zhCorrect, wrong: zhWrong, total: zhCorrect + zhWrong },
     all: {
-      correct: enCorrect + zhCorrect,
-      wrong: enWrong + zhWrong,
-      total: enCorrect + enWrong + zhCorrect + zhWrong,
+      correct: allCorrect,
+      wrong: allWrong,
+      total: allCorrect + allWrong,
     },
   };
 }

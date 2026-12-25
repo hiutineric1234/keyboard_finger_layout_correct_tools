@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as keyboard from '../keyboard-map.js';
 import * as homography from '../homography.js';
+import * as cameraSync from '../camera-sync.js';
 import * as timing from '../timing-analyzer.js';
 import { HandTracker } from '../hand-tracker.js';
 import { cameraGuidance } from '../camera-diagnostics.js';
@@ -43,7 +44,7 @@ function controller(mode = 'sandbox', prompt = null) {
   }
   const timers = [];
   const context = vm.createContext({
-    ...keyboard, ...homography, ...timing, ...statsStore, ...articleMatcher,
+    ...keyboard, ...homography, ...timing, ...cameraSync, ...statsStore, ...articleMatcher,
     initBridge, VideoCacheRecorder, formatRelTime, HandTracker: TestTracker,
     HAND_CONNECTIONS: [], cameraGuidance, document,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -51,7 +52,7 @@ function controller(mode = 'sandbox', prompt = null) {
     setTimeout: (fn, wait) => timers.push({ fn, wait }),
   });
   vm.runInContext(source, context);
-  const app = vm.runInContext('({ state, tracker, videoCache, toggleCheck, checkResults, setMode, setLettersOnly, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
+  const app = vm.runInContext('({ state, tracker, videoCache, timing, applyTrackerOrientation, saveCorners, heatmapScope, startCalibrationWizard, cancelCalibrationWizard, commitCalibrationStep, toggleCheck, checkResults, setMode, setLettersOnly, handleKeyDown, attachCangjieFrame, resolvePendingEvals, recomputeHomographies })', context);
   app.setMode(mode, prompt);
   app.state.calibrated = true;
   app.tracker.stream = { active: true };
@@ -119,6 +120,8 @@ test('embedded V2 entry relays each physical key once on the parent clock and ex
   const events = {};
   const frameDoc = { addEventListener(type, fn) { events[type] = fn; } };
   app.nodes.get('cangjieFrame').contentDocument = frameDoc;
+  let active = null;
+  app.nodes.get('cangjieFrame').contentWindow = {getCangjieFingerContext: () => active};
   app.attachCangjieFrame();
   const listener = events.keydown;
   app.attachCangjieFrame();
@@ -127,7 +130,9 @@ test('embedded V2 entry relays each physical key once on the parent clock and ex
     isComposing: true, timeStamp: 12, target });
   press({ id: 'note', ownerDocument: frameDoc });
   press({ id: 'entry', disabled: true, ownerDocument: frameDoc });
+  press({ id: 'entry', ownerDocument: frameDoc });
   assert.equal(app.state.totalTyped, 0);
+  active = { runId: 'r', char: '測', index: 0 };
   press({ id: 'entry', ownerDocument: frameDoc });
   assert.equal(app.state.totalTyped, 1);
   assert.equal(app.state.pendingEvals[0].t0, 1000);
@@ -402,10 +407,102 @@ test('finishing an article auto-switches to the next recommended article without
 test('Chinese target is captured at keydown even when IME advances before delayed scoring', () => {
   const app = controller('ime');
   let target = {runId:'zh-test', char:'郵', index:4};
-  app.nodes.get('cangjieFrame').contentWindow = {getCangjieFingerContext:()=>target};
+  const queued = [], completed = [];
+  const frame = app.nodes.get('cangjieFrame');
+  frame.contentDocument = {};
+  frame.contentWindow = {getCangjieFingerContext:()=>target,
+    queueCangjieFinger: row => queued.push(row), recordCangjieFinger: row => completed.push(row)};
   app.handleKeyDown({code:'KeyH',key:'Process',keyCode:229,isComposing:true,
-    target:app.nodes.get('imeInput'),preventDefault(){}});
+    target:{id:'entry',ownerDocument:frame.contentDocument},preventDefault(){}});
   target = {runId:'zh-test',char:'地',index:5};
   assert.equal(app.state.pendingEvals[0].chinese.char,'郵');
   assert.equal(app.state.pendingEvals[0].chinese.index,4);
+  assert.equal(queued.length, 1);
+  app.resolvePendingEvals(1400);
+  assert.equal(completed[0].seq, queued[0].seq);
+  assert.equal(completed[0].pressTs, queued[0].pressTs);
+  assert.equal(completed[0].chinese.char, '郵');
+});
+
+test('camera evidence, Shift technique and keyboard errors have independent scores', () => {
+  const app = controller();
+  app.press('ShiftLeft');
+  app.press('KeyF');
+  app.tracker.buffer = samples();
+  app.resolvePendingEvals(1350);
+  assert.equal(app.state.results[0].cls, 'ok');
+  assert.match(app.nodes.get('feedbackTitle').textContent, /Shift/);
+  assert.equal(app.state.fingerCorrect, 1);
+  assert.equal(app.state.habitStats.size, 0);
+  assert.equal(statsStore.getKeySummary(app.state.lifetimeStats, 'KeyF', 'en').correct, 1);
+  app.tracker.stream = null;
+  app.press('KeyD');
+  assert.equal(app.state.fingerEvaluated, 1);
+  assert.equal(app.state.cameraAttempts, 1);
+  assert.equal(app.state.results[1].cls, 'unknown');
+  assert.equal(statsStore.getKeySummary(app.state.lifetimeStats, 'KeyD').total, 0);
+});
+
+test('language changes reset rhythm, held modifiers and automatic heatmap scope', () => {
+  const app = controller();
+  app.press('ShiftLeft');
+  app.press('KeyT');
+  assert.equal(app.heatmapScope(), 'en');
+  app.setMode('ime');
+  assert.equal(app.heatmapScope(), 'zh');
+  assert.equal(app.timing.isKeyHeld('KeyT'), false);
+  assert.equal(app.timing.lastDown, null);
+  assert.equal(app.state.activeShifts.size, 0);
+  app.nodes.get('heatmapScope').value = 'all';
+  assert.equal(app.heatmapScope(), undefined);
+});
+
+test('partial or crossed calibration never changes the saved working grid', () => {
+  const app = controller();
+  const previous = JSON.stringify(app.state.corners);
+  app.startCalibrationWizard('click');
+  app.commitCalibrationStep({x:0.12, y:0.11});
+  app.cancelCalibrationWizard();
+  assert.equal(JSON.stringify(app.state.corners), previous);
+  app.startCalibrationWizard('click');
+  for (const [x,y] of [[.1,.2],[.9,.2],[.2,.9],[.8,.9]]) app.commitCalibrationStep({x,y});
+  assert.equal(JSON.stringify(app.state.corners), previous);
+  assert.equal(app.state.calibStep, 0);
+  for (const [x,y] of [[.1,.2],[.9,.2],[.8,.9],[.2,.9]]) app.commitCalibrationStep({x,y});
+  assert.equal(app.state.calibMode, null);
+  assert.equal(app.state.hasSavedCalibration, true);
+  app.state.arrivalDeltas = [0,10,20,10,20];
+  app.applyTrackerOrientation({mirrorX:true});
+  assert.equal(app.state.hasSavedCalibration, false);
+  assert.equal(app.state.calibrated, false);
+  assert.equal(app.state.arrivalDeltas.length, 0);
+});
+
+test('guided reach checks are accessible from IME mode and do not score practice', () => {
+  const app = controller('ime');
+  app.nodes.get('trialGroup').value = 'reach';
+  app.tracker.lastHands = [{},{}];
+  app.toggleCheck();
+  app.press('KeyU');
+  assert.equal(app.timers.length,1);
+  app.timers[0].fn();
+  assert.match(app.checkResults.textContent, /U requested R-Index/);
+  assert.equal(app.state.totalTyped,0);
+  app.press('Escape');
+  assert.equal(app.nodes.get('trialGroup').disabled, false);
+});
+
+test('an explicit article selection survives ranking with a real option list', () => {
+  const app = controller();
+  const select = app.nodes.get('articleSelect');
+  select.appendChild = () => {};
+  app.state.articles = articleMatcher.indexArticles([
+    { id:'first',title:'A',text:'a quick example' },
+    { id:'second',title:'Z',text:'another example' },
+  ]);
+  app.state.articleFocus = 'all';
+  app.state.selectedArticleId = 'second';
+  app.setMode('articles');
+  assert.equal(select.value, 'second');
+  assert.equal(app.state.targetText, 'another example');
 });

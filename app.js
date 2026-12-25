@@ -10,6 +10,7 @@ import {
   PRACTICE_MODES,
 } from './keyboard-map.js';
 import { TimingAnalyzer, fusePredictions } from './timing-analyzer.js';
+import { measureReachDelay, suggestedDelayMs, compareTrials } from './camera-sync.js';
 import {
   applyHomography,
   buildSquareCornersFromQP,
@@ -26,7 +27,6 @@ import {
   getKeySummary,
   getRecommendedKeyTargets,
   getSessionTotals,
-  getWeakKeys,
   mergeStats,
   normalizeStats,
   recordKeyResult,
@@ -218,6 +218,7 @@ const state = {
 
   calibMode: null, // null | 'home-row' | 'two-click' | 'tap' | 'click'
   calibStep: 0,
+  draftCorners: [],
   twoClickQ: null,
 
   hitRings: [], // { kx, ky, code, status, createdAt }
@@ -264,48 +265,50 @@ const state = {
 };
 
 // Persistence helpers
-function loadCorners() {
+function readSavedCorners() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_CALIB);
-    if (!raw) return DEFAULT_CORNERS.map((p) => ({ ...p }));
-    const parsed = JSON.parse(raw);
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 4 &&
-      parsed.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
-    ) {
-      return parsed.map((p) => ({
-        x: Math.max(0.02, Math.min(0.98, p.x)),
-        y: Math.max(0.02, Math.min(0.98, p.y)),
-      }));
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_CORNERS.map((p) => ({ ...p }));
+    const corners = JSON.parse(localStorage.getItem(STORAGE_KEY_CALIB));
+    if (Array.isArray(corners) && corners.length === 4 &&
+        corners.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y) &&
+          p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) return corners;
+  } catch { /* Invalid storage cannot confirm alignment. */ }
+  return null;
+}
+
+function loadCorners() {
+  return readSavedCorners() || DEFAULT_CORNERS.map(p => ({ ...p }));
+}
+
+// Restore coordinates for adjustment, but only reuse confirmation for that exact view.
+function gridSignature(settings) {
+  const {deviceId, rotation, mirrorX, swapHands, zoom, panX, panY} = settings;
+  return JSON.stringify([deviceId, rotation, mirrorX, swapHands, zoom, panX, panY]);
 }
 
 function hasSavedCorners() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_CALIB);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    return (
-      Array.isArray(parsed) &&
-      parsed.length === 4 &&
-      parsed.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
-    );
-  } catch {
-    return false;
+    return Boolean(readSavedCorners()) &&
+      localStorage.getItem(STORAGE_KEY_CALIB + '.view') === gridSignature(loadSettings());
+  } catch { return false; }
+}
+
+function clearSyncSamples() {
+  state.arrivalDeltas = [];
+  state.lastKeyCameraTs = null;
+  if (els.autoSyncDelayBtn) {
+    els.autoSyncDelayBtn.disabled = true;
+    els.autoSyncDelayBtn.textContent = 'Auto-Sync';
   }
 }
 
-function getSuggestedDelayMs() {
-  if (state.arrivalDeltas.length < 5) return null;
-  const sorted = [...state.arrivalDeltas].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const med = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
-  return Math.round(med / 10) * 10;
+function invalidateGrid() {
+  if (state.calibMode) cancelCalibrationWizard();
+  if (check) toggleCheck();
+  clearSyncSamples();
+  state.calibrated = false;
+  state.hasSavedCalibration = false;
+  try { localStorage.removeItem(STORAGE_KEY_CALIB + '.view'); } catch {}
+  syncConfirmGridButton();
 }
 
 function syncConfirmGridButton() {
@@ -322,10 +325,12 @@ function syncConfirmGridButton() {
 
 function saveCorners() {
   state.calibrated = Boolean(state.H_imgToKey);
-  state.hasSavedCalibration = true;
+  state.hasSavedCalibration = state.calibrated;
   syncConfirmGridButton();
   try {
+    localStorage.removeItem(STORAGE_KEY_CALIB + '.view');
     localStorage.setItem(STORAGE_KEY_CALIB, JSON.stringify(state.corners));
+    if (state.calibrated) localStorage.setItem(STORAGE_KEY_CALIB + '.view', gridSignature(state.settings));
   } catch {
     // ignore storage errors
   }
@@ -419,6 +424,7 @@ function initKeyboardSizing() {
 function recomputeHomographies() {
   if (sizePreview) clearSizePreview();
   tracker.resetTracking();
+  clearSyncSamples();
   const imgToKey = computeHomography(state.corners, ANCHOR_DST);
   const keyToImg = imgToKey ? invert3x3(imgToKey) : null;
   state.H_imgToKey = imgToKey;
@@ -426,15 +432,11 @@ function recomputeHomographies() {
 }
 
 // View changes invalidate both cached positions and the confirmed key grid.
-function applyTrackerOrientation(options) {
+function applyTrackerOrientation(options, restoring = false) {
   if (sizePreview) clearSizePreview();
   const revision = tracker.revision;
   tracker.setOrientation(options);
-  if (tracker.revision !== revision) {
-    state.calibrated = false;
-    state.lastKeyCameraTs = null;
-    syncConfirmGridButton();
-  }
+  if (!restoring && tracker.revision !== revision) invalidateGrid();
 }
 
 // Status helper
@@ -475,11 +477,15 @@ async function handleToggleCamera() {
   if (tracker.isRunning) {
     stopVideoCacheRecording();
     tracker.stopCamera();
+    clearSyncSamples();
     state.lastFrameImage = null;
     els.toggleCameraBtn.textContent = 'Start Camera';
     els.cameraPlaceholder.hidden = false;
     els.handsReadout.textContent = 'Hands detected: 0';
+    if (check) toggleCheck();
+    if (state.calibMode) cancelCalibrationWizard();
     setStatus('Camera off', 'idle');
+    updateMetrics();
     syncConfirmGridButton();
     return;
   }
@@ -491,10 +497,10 @@ async function handleToggleCamera() {
     setStatus('Requesting camera…', 'loading');
     const selectedId = els.cameraSelect.value || undefined;
     const devices = await tracker.startCamera(selectedId);
-    state.arrivalDeltas = [];
-    els.autoSyncDelayBtn.disabled = true;
-    els.autoSyncDelayBtn.textContent = 'Auto-Sync';
-    state.settings.deviceId = tracker.activeDeviceId || selectedId || '';
+    clearSyncSamples();
+    const deviceId = tracker.activeDeviceId || selectedId || '';
+    if (!deviceId || deviceId !== state.settings.deviceId) invalidateGrid();
+    state.settings.deviceId = deviceId;
     saveSettings();
 
     // Update dropdown with friendly labels now available after permission grant
@@ -532,16 +538,17 @@ async function handleToggleCamera() {
     syncConfirmGridButton();
   } finally {
     els.toggleCameraBtn.disabled = false;
+    updateMetrics();
   }
 }
 
 async function handleCameraSwitch() {
-  state.calibrated = false;
-  syncConfirmGridButton();
+  invalidateGrid();
   state.settings.deviceId = els.cameraSelect.value;
   saveSettings();
   els.cameraSelect.blur();
   if (tracker.isRunning) {
+    stopVideoCacheRecording();
     tracker.stopCamera();
     await handleToggleCamera();
   }
@@ -586,9 +593,11 @@ function isPointInPolygon(pt, poly) {
 }
 
 function startCalibrationWizard(mode) {
+  if (check) toggleCheck();
   if (sizePreview) clearSizePreview();
   state.calibMode = mode;
   state.calibStep = 0;
+  state.draftCorners = [];
   state.twoClickQ = null;
   els.autoFitHandsBtn.classList.toggle('btn-active', mode === 'home-row');
   els.twoClickCalibBtn.classList.toggle('btn-active', mode === 'two-click');
@@ -630,6 +639,7 @@ function updateCalibrationBanner(warningText = null) {
 function cancelCalibrationWizard(statusMsg = null) {
   state.calibMode = null;
   state.calibStep = 0;
+  state.draftCorners = [];
   state.twoClickQ = null;
   els.autoFitHandsBtn.classList.remove('btn-active');
   els.twoClickCalibBtn.classList.remove('btn-active');
@@ -643,22 +653,27 @@ function cancelCalibrationWizard(statusMsg = null) {
 }
 
 function commitCalibrationStep(normPt) {
-  const anchor = CALIBRATION_ANCHORS[state.calibStep];
-  state.corners[state.calibStep] = {
+  state.draftCorners[state.calibStep] = {
     x: Math.max(0.01, Math.min(0.99, normPt.x)),
     y: Math.max(0.01, Math.min(0.99, normPt.y)),
   };
-  recomputeHomographies();
-  state.hitRings.push({
-    kx: anchor.kx,
-    ky: anchor.ky,
-    code: anchor.code,
-    status: 'correct',
-    createdAt: performance.now(),
-  });
-
   state.calibStep += 1;
   if (state.calibStep >= CALIBRATION_ANCHORS.length) {
+    // A partial or crossed quadrilateral must never replace a working grid.
+    const points = state.draftCorners;
+    const turns = points.map((a, i) => {
+      const b = points[(i + 1) % 4], c = points[(i + 2) % 4];
+      return (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x);
+    });
+    if (!(turns.every(t => t > 0.0001) || turns.every(t => t < -0.0001)) ||
+        !computeHomography(points, ANCHOR_DST)) {
+      state.draftCorners = [];
+      state.calibStep = 0;
+      updateCalibrationBanner('Check corner order. Previous grid kept. Start again with Q.');
+      return;
+    }
+    state.corners = points;
+    recomputeHomographies();
     saveCorners();
     cancelCalibrationWizard('Calibration saved');
   } else {
@@ -900,47 +915,30 @@ function commitEvaluation(job, camPred) {
       kx: job.keyInfo.kx,
       ky: job.keyInfo.ky,
       code: job.code,
-      status:
-        fused.status === 'wrong'
-          ? 'wrong'
-          : fused.status === 'correct'
-            ? 'correct'
-            : camPred.status,
+      status: camPred.status,
       createdAt: performance.now(),
     });
   }
 
-  if (fused.status === 'correct') {
-    if (!isCorrected) {
-      state.fingerEvaluated += 1;
-      state.fingerCorrect += 1;
-    }
-  } else if (fused.status === 'wrong') {
-    state.fingerEvaluated += 1;
-    const reason =
-      camPred.status === 'wrong'
-        ? camPred.predictedFinger
-        : job.anchorLiftedMsg
-          ? 'Lifted anchor'
-          : job.timingPred?.kind === 'overlap'
-            ? 'Overlap (2 fingers)'
-            : job.timingPred?.kind === 'shift'
-              ? 'Wrong Shift hand'
-              : 'Timing violation';
-    recordWrongFinger(job.code, reason);
-  } else if (state.activeHabitsTab === 'delays') {
-    renderHabits();
+  // Modifier and anchor rules describe technique, not camera evidence.
+  if (camPred.status === 'correct' && !isCorrected) {
+    state.fingerEvaluated++;
+    state.fingerCorrect++;
+  } else if (camPred.status === 'wrong') {
+    state.fingerEvaluated++;
+    recordWrongFinger(job.code, camPred.predictedFinger);
   }
+  if (state.activeHabitsTab === 'delays') renderHabits();
 
   // Persist verified accuracy verdict ('correct' | 'wrong') for heatmap & cross-project bridge.
   // Do not credit backspaced retries as correct so weak-key stats & article recommendations stay honest.
   const sessionType = job.mode === 'ime' ? 'zh' : 'en';
-  const shouldPersistStats = !(isCorrected && fused.status === 'correct');
+  const shouldPersistStats = !(isCorrected && camPred.status === 'correct');
   if (
     shouldPersistStats &&
     recordKeyResult(state.lifetimeStats, {
       code: job.code,
-      status: fused.status,
+      status: camPred.status,
       predictedFinger: camPred.predictedFinger || null,
       sessionType,
     })
@@ -948,13 +946,10 @@ function commitEvaluation(job, camPred) {
     saveLifetimeStats();
     renderKeyboardHeatmap();
     updateImeSummary();
-    if (state.mode === 'articles' && ['auto', 'errors', 'low-sample'].includes(state.articleFocus)) {
-      refreshArticleRecommendations(false);
-    }
     notifyBridgeKeypress({
       code: job.code,
       key: job.keyInfo.label,
-      status: fused.status,
+      status: camPred.status,
       predictedFinger: camPred.predictedFinger || null,
       expectedFingers: job.keyInfo.expectedFingers,
       sessionType,
@@ -962,18 +957,10 @@ function commitEvaluation(job, camPred) {
     });
   }
 
-  let promptClass = 'unknown';
-  let bannerStatus = 'idle';
-  if (fused.status === 'correct') {
-    bannerStatus = isCorrected ? 'wrong' : 'correct';
-    promptClass = isCorrected ? 'corrected' : 'ok';
-  } else if (fused.status === 'wrong' || fused.status === 'suspicious') {
-    bannerStatus = 'wrong';
-    promptClass = 'warn';
-  } else if (isCorrected) {
-    bannerStatus = 'wrong';
-    promptClass = 'corrected';
-  }
+  const promptClass = isCorrected ? 'corrected'
+    : camPred.status === 'correct' ? 'ok' : camPred.status === 'wrong' ? 'warn' : 'unknown';
+  const bannerStatus = isCorrected || fused.status === 'wrong' ? 'wrong'
+    : camPred.status === 'correct' ? 'correct' : 'idle';
 
   if (job.mode === 'sandbox' || job.mode === 'ime') {
     if (job.resultRef) {
@@ -1002,44 +989,41 @@ function commitEvaluation(job, camPred) {
       : fused.badge;
   }
 
-  if (fused.status === 'wrong') {
+  if (camPred.status === 'wrong') {
     flashKey(job.code, 'flash-wrong');
-  } else if (fused.status === 'correct') {
+  } else if (camPred.status === 'correct') {
     flashKey(job.code, 'flash-ok');
   }
 
-  const diag = tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) || null;
+  const diag = job.usedCamera && job.trackingRevision === tracker.revision
+    ? tracker.inspectPressWindow?.(job.code, job.t0, job.startTs, job.endTs) ?? null : null;
   for (const record of job.clipRecords || []) {
     Object.assign(record, {
+      fusedStatus: fused.status,
       verdictDelayMs: Math.round(performance.now() - job.t0),
       evidence: camPred.evidence ?? null,
       predictedFinger: camPred.predictedFinger || null,
-      status: fused.status,
+      status: camPred.status,
       camStatus: camPred.status,
       confidence: camPred.confidence ?? null,
       distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
       reason: camPred.reason || null,
     });
   }
-  if (
-    state.calibrated && job.trackingRevision === tracker.revision &&
-    job.code !== 'Space' && job.keyInfo.ky !== 1 &&
-    diag?.bestArrival && camPred.predictedFinger === diag.bestArrival.fingerId &&
-    diag.bestArrival.deltaMs + job.t0 >= job.startTs &&
-    diag.bestArrival.deltaMs + job.t0 < job.endTs &&
-    diag.bestArrival.deltaMs >= 0 &&
-    diag.bestArrival.deltaMs <= 500 &&
-    diag.bestArrival.dist <= 0.65
-  ) {
-    state.arrivalDeltas.push(diag.bestArrival.deltaMs);
-    if (state.arrivalDeltas.length > 15) state.arrivalDeltas.shift();
-    const suggested = getSuggestedDelayMs();
+  const delaySample = state.calibrated && job.trackingRevision === tracker.revision
+    ? measureReachDelay(tracker.buffer, job, camPred) : null;
+  if (delaySample !== null) {
+    state.arrivalDeltas.push(delaySample);
+    if (state.arrivalDeltas.length > 31) state.arrivalDeltas.shift();
+    const suggested = suggestedDelayMs(state.arrivalDeltas);
     if (els.autoSyncDelayBtn) {
       els.autoSyncDelayBtn.disabled = suggested === null;
       els.autoSyncDelayBtn.textContent = suggested !== null ? `Auto-Sync (${suggested}ms)` : 'Auto-Sync';
     }
   }
   const payload = {
+    seq: job.seq, pressTs: job.t0, usedCamera: job.usedCamera,
+    delaySample, timingKind: job.timingPred?.kind ?? null, boundary: job.timingPred?.boundary ?? false,
     mode: job.mode,
     chinese: job.chinese,
     code: job.code,
@@ -1052,9 +1036,11 @@ function commitEvaluation(job, camPred) {
     distance: camPred.distance !== undefined ? +camPred.distance.toFixed(2) : null,
     reason: camPred.reason || null,
     timingStatus: job.timingPred?.status || null,
+    flightMs: job.timingPred?.flightMs ?? null,
+    rhythmBaselineMs: job.timingPred?.baseline ?? null,
     iki: job.timingPred?.iki ?? null,
     calibrated: state.calibrated,
-    cameraDelayMs: state.settings.cameraDelayMs,
+    cameraDelayMs: Math.round(job.targetTs - job.t0),
     analysisWaitMs: state.settings.analysisWaitMs,
     zoom: state.settings.zoom,
     rotation: state.settings.rotation,
@@ -1074,7 +1060,7 @@ function commitEvaluation(job, camPred) {
       : `${camPred.status.toUpperCase()}:${camPred.predictedFinger}(d=${payload.distance},c=${payload.confidence}%)`;
   const lineText = `[${label}] ${camSummary} | ${winText} | ${topText} | ${arrText}`;
   const lineClass =
-    fused.status === 'correct' ? 'ok' : fused.status === 'wrong' || fused.status === 'suspicious' ? 'warn' : 'unknown';
+    camPred.status === 'correct' ? 'ok' : camPred.status === 'wrong' ? 'warn' : 'unknown';
   emitTelemetry('eval', payload, lineText, lineClass);
   if (job.chinese) {
     try { els.cangjieFrame?.contentWindow?.recordCangjieFinger?.(payload); } catch {}
@@ -1365,11 +1351,11 @@ function drawCalibrationPins(w, h) {
   ctx.setLineDash([]);
 
   for (let i = 0; i < 4; i++) {
-    const c = state.corners[i];
+    const c = state.draftCorners[i] || state.corners[i];
     const anchor = CALIBRATION_ANCHORS[i];
     const px = c.x * w;
     const py = c.y * h;
-    const active = i === state.dragIndex || i === state.hoverIndex;
+    const active = Boolean(state.draftCorners[i]) || i === state.dragIndex || i === state.hoverIndex;
 
     ctx.beginPath();
     ctx.arc(px, py, active ? 16 : 13, 0, Math.PI * 2);
@@ -1458,6 +1444,7 @@ async function syncStatsFromServer() {
       // ignore storage errors
     }
     renderKeyboardHeatmap();
+    renderHabits();
     updateImeSummary();
     if (state.articles.length > 0) refreshArticleRecommendations(false);
   } catch {
@@ -1466,7 +1453,10 @@ async function syncStatsFromServer() {
 }
 
 function resetLifetimeStats() {
+  if (statsSaveTimer) clearTimeout(statsSaveTimer);
   state.lifetimeStats = createEmptyStats();
+  state.habitStats.clear();
+  renderHabits();
   try {
     localStorage.removeItem(STORAGE_KEY_STATS);
   } catch {
@@ -1757,13 +1747,13 @@ function renderKeyInspector(code) {
   if (!els.keyInspector) return;
   const key = KEYS[code];
   if (!key) return;
-  const summary = getKeySummary(state.lifetimeStats, code);
+  const summary = getKeySummary(state.lifetimeStats, code, heatmapScope());
   const expected = key.expectedFingers.map((id) => FINGERS[id]?.label || id).join(' / ');
   const pctText = summary.rate !== null ? `${Math.round(summary.rate * 100)}%` : '—';
   const wrongText = summary.topWrongFinger
     ? ` · Most common mistake: <strong>${escapeHtml(FINGERS[summary.topWrongFinger]?.label || summary.topWrongFinger)}</strong> (${summary.topWrongCount}×)`
     : '';
-  const zhInfo = summary.sessions.zh.total > 0 ? ` · ZH: ${summary.sessions.zh.total}` : '';
+  const zhInfo = !heatmapScope() && summary.sessions.zh.total > 0 ? ` · ZH: ${summary.sessions.zh.total}` : '';
   const trainBtn =
     /^[a-z]$/.test(key.char)
       ? `<button type="button" class="btn btn-secondary btn-sm" id="trainInspectedKeyBtn" data-char="${key.char}">Train "${key.label}" Articles</button>`
@@ -1790,6 +1780,12 @@ function renderKeyInspector(code) {
   }
 }
 
+function heatmapScope() {
+  const value = document.getElementById('heatmapScope')?.value || 'auto';
+  if (value === 'auto') return state.mode === 'ime' ? 'zh' : 'en';
+  return value === 'all' ? undefined : value;
+}
+
 function renderKeyboardHeatmap() {
   if (!els.fingerLegend || !els.fingerLegend.appendChild) return;
   const isHeatmap = state.kbView === 'heatmap';
@@ -1798,10 +1794,12 @@ function renderKeyboardHeatmap() {
   if (els.kbViewZones?.classList) els.kbViewZones.classList.toggle('active', !isHeatmap);
   if (els.heatLegend) els.heatLegend.hidden = !isHeatmap;
 
-  // Update 10-finger legend chips
-  const fingerStats = computeFingerStats(state.lifetimeStats);
+  // Both thumbs share Space. Legacy saves cannot credit one thumb individually.
+  const fingerStats = computeFingerStats(state.lifetimeStats, heatmapScope());
   els.fingerLegend.innerHTML = '';
   for (const fs of fingerStats) {
+    if (fs.fingerId === 'R-Thumb') continue;
+    const shared = fs.fingerId === 'L-Thumb';
     const chip = document.createElement('span');
     chip.className = isHeatmap && fs.tier !== 'nodata' ? `finger-chip tier-${fs.tier}` : 'finger-chip';
     const pct = isHeatmap && fs.rate !== null ? ` ${Math.round(fs.rate * 100)}%` : '';
@@ -1813,18 +1811,19 @@ function renderKeyboardHeatmap() {
           : isHeatmap && fs.tier === 'bad'
             ? '#ef4444'
             : fs.color;
-    chip.innerHTML = `<i style="background:${dotColor}"></i>${fs.shortLabel}${pct}`;
+    chip.innerHTML = `<i style="background:${dotColor}"></i>${shared ? 'Either thumb' : fs.shortLabel}${pct}`;
     chip.title =
       fs.total > 0
         ? `${fs.label}: ${Math.round(fs.rate * 100)}% (${fs.correct}✓ / ${fs.wrong}✗)`
         : `${fs.label}: No verified data yet`;
+    if (shared) chip.title = 'Space · both thumbs combined · ' + fs.total + ' presses';
     els.fingerLegend.appendChild(chip);
   }
 
   // Update every keycap on the on-screen keyboard
   for (const [code, keyEl] of state.keyEls.entries()) {
     const k = KEYS[code];
-    const summary = getKeySummary(state.lifetimeStats, code);
+    const summary = getKeySummary(state.lifetimeStats, code, heatmapScope());
     keyEl.classList.remove('heat-good', 'heat-little', 'heat-bad', 'heat-nodata', 'selected-key');
     if (isHeatmap) {
       keyEl.classList.add(`heat-${summary.tier}`);
@@ -1945,7 +1944,7 @@ function updateSignalChips(cameraPred, timingPred) {
     return;
   }
 
-  const msLabel = timingPred.iki !== null && timingPred.iki !== undefined ? `${timingPred.iki}ms` : 'ready';
+  const msLabel = timingPred.boundary ? 'boundary' : timingPred.iki !== null && timingPred.iki !== undefined ? `${timingPred.iki}ms` : 'ready';
   if (timingPred.status === 'violation') {
     els.signalTiming.textContent = `Timing: ✗ ${timingPred.kind === 'shift' ? 'Shift' : 'Overlap'}`;
     els.signalTiming.dataset.state = 'err';
@@ -1982,7 +1981,19 @@ function setLettersOnly(enabled) {
 
 // Practice mode & prompt rendering
 function setMode(modeId, customPrompt = null) {
+  if (check) toggleCheck();
+  if (state.mode !== modeId) {
+    timing.reset();
+    state.habitStats.clear();
+  } else timing.interrupt();
+  state.activeShifts.clear();
+  // Complete pending IME reports before leaving the mode. Do not grade stale frames.
+  for (const job of state.pendingEvals) {
+    if (job.chinese) commitEvaluation(job, { status: 'unknown', reason: 'Practice restarted' });
+  }
   state.mode = modeId;
+  renderHabits();
+  renderKeyboardHeatmap();
   for (const btn of els.modePills.querySelectorAll('.mode-pill')) {
     btn.classList.toggle('active', btn.dataset.mode === modeId);
   }
@@ -2021,9 +2032,7 @@ function setMode(modeId, customPrompt = null) {
   if (modeId === 'sandbox' || modeId === 'ime') {
     state.targetText = '';
   } else if (modeId === 'articles') {
-    if (state.recommendedArticles.length === 0 && state.articles.length > 0) {
-      refreshArticleRecommendations(true);
-    }
+    if (state.articles.length > 0) refreshArticleRecommendations(false);
     const a = getSelectedArticle();
     state.targetText = a
       ? formatPromptText(a.text)
@@ -2128,10 +2137,14 @@ function updateMetrics() {
   els.metricKeyAcc.textContent =
     state.mode !== 'ime' && state.totalTyped > 0 ? `${Math.round((state.correctKeys / state.totalTyped) * 100)}%` : '—';
 
-  document.getElementById('coverage').textContent = state.cameraAttempts
-    ? 'Camera identified a finger on ' + state.cameraMatches + ' of ' + state.cameraAttempts +
-      ' evaluated presses. Finger Acc measures technique against the drill rules.'
-    : 'Camera coverage will appear here during practice.';
+  const cameraCount = state.cameraMatches + '/' + state.cameraAttempts;
+  const coverage = state.cameraAttempts
+    ? 'Camera identified a finger on ' + cameraCount + ' presses. Unverified presses are excluded from Finger Acc.'
+    : tracker.isRunning ? 'Waiting for camera samples.' : 'Camera off. Finger accuracy is unavailable.';
+  document.getElementById('coverage').textContent = coverage;
+  els.metricFingerAcc.title = coverage;
+  document.getElementById('metricCoverage').textContent = state.cameraAttempts
+    ? cameraCount + (tracker.isRunning ? ' seen' : ' · off') : tracker.isRunning ? 'Waiting' : 'Camera off';
   els.metricFingerAcc.textContent =
     state.fingerEvaluated > 0
       ? `${Math.round((state.fingerCorrect / state.fingerEvaluated) * 100)}%`
@@ -2161,13 +2174,13 @@ function renderHabits() {
     .sort((a, b) => b[1].wrongCount - a[1].wrongCount)
     .slice(0, 6);
 
-  els.drillWeakBtn.disabled = fingerEntries.length === 0;
+  els.drillWeakBtn.disabled = !weakDrillKeys().length;
 
   if (state.activeHabitsTab === 'delays') {
     const delays = timing.getSuspiciousDelays(6);
     if (delays.length === 0) {
       els.habitsList.innerHTML =
-        '<li class="habits-empty">No slow reaches or overlaps detected yet. Type at least 5+ keys to calibrate your personal delay baseline.</li>';
+        '<li class="habits-empty">No repeated pauses or key overlaps yet. Spaces and IME character boundaries are excluded.</li>';
       return;
     }
 
@@ -2175,17 +2188,12 @@ function renderHabits() {
       .map((stat) => {
         const prev = KEYS[stat.prevCode];
         const curr = KEYS[stat.currCode];
-        const tag =
-          stat.overlaps > 0
-            ? `${stat.overlaps}× overlap`
-            : stat.suspectedHops > 0
-              ? `${stat.suspectedHops}× hop alert`
-              : `${stat.ratio}× avg`;
+        const tag = stat.overlaps ? `${stat.overlaps}× overlap` : `${stat.pauses}× pause`;
         return `
           <li class="habit-item">
             <div>
               <span class="habit-key-badge">${escapeHtml(prev.label === 'Space' ? '␣' : prev.label)}→${escapeHtml(curr.label === 'Space' ? '␣' : curr.label)}</span>
-              Avg <strong>${stat.avgIki}ms</strong> <span class="muted">(baseline ${stat.baseline}ms · ${stat.count}×)</span>
+              Median <strong>${stat.medianIki}ms</strong> <span class="muted">(${stat.count} samples)</span>
             </div>
             <span class="habit-count">${tag}</span>
           </li>
@@ -2197,7 +2205,7 @@ function renderHabits() {
 
   if (fingerEntries.length === 0) {
     els.habitsList.innerHTML =
-      '<li class="habits-empty">No wrong-finger detections yet. Start typing with the camera or keyboard timing!</li>';
+      '<li class="habits-empty">No finger mismatches detected in this mode. Practise with the camera on.</li>';
     return;
   }
 
@@ -2220,13 +2228,21 @@ function renderHabits() {
     .join('');
 }
 
-function buildWeakKeyDrill() {
-  const topKeys = Array.from(state.habitStats.entries())
+function weakDrillKeys() {
+  const history = getRecommendedKeyTargets(state.lifetimeStats, {
+    mode: 'errors', sessionType: state.mode === 'ime' ? 'zh' : 'en', limit: 5,
+  });
+  const recent = Array.from(state.habitStats.entries())
     .sort((a, b) => b[1].wrongCount - a[1].wrongCount)
     .slice(0, 5)
     .map(([code]) => KEYS[code].char)
     .filter((ch) => (state.settings.lettersOnly ? /^[a-z]$/.test(ch) : ch !== ' '));
 
+  return [...new Set([...recent, ...history.map(k => k.char)])].slice(0, 5);
+}
+
+function buildWeakKeyDrill() {
+  const topKeys = weakDrillKeys();
   if (topKeys.length === 0) return;
 
   const chunks = [];
@@ -2240,18 +2256,6 @@ function buildWeakKeyDrill() {
   setMode('habits', chunks.join(' '));
 }
 
-// Shift-hand check (pure keyboard rule)
-function checkShiftHand(keyInfo) {
-  if (!keyInfo || keyInfo.hand === 'Either') return null;
-  if (state.activeShifts.size !== 1) return null;
-  const heldShift = Array.from(state.activeShifts)[0];
-  const expectedShift = keyInfo.hand === 'Left' ? 'ShiftRight' : 'ShiftLeft';
-  if (heldShift !== expectedShift) {
-    return `Shift rule: used ${heldShift} for ${keyInfo.hand.toLowerCase()}-hand key "${keyInfo.label}" (use ${expectedShift}).`;
-  }
-  return null;
-}
-
 const trials = [
   ['KeyP', 'R-Pinky'], ['KeyY', 'L-Index'], ['KeyC', 'L-Middle'],
   ['KeyP', 'R-Ring'], ['KeyY', 'R-Index'], ['KeyC', 'L-Index'],
@@ -2261,8 +2265,18 @@ const checkPrompt = document.getElementById('checkPrompt');
 const checkResults = document.getElementById('checkResults');
 let check = null;
 
+const reachTrials = [
+  ['KeyU', 'R-Index'], ['KeyL', 'R-Pinky'], ['KeyP', 'R-Pinky'],
+  ['KeyU', 'R-Middle'], ['KeyL', 'R-Ring'], ['KeyP', 'R-Ring'],
+];
+const adjacentTrials = [
+  ['KeyI', 'R-Middle'], ['KeyK', 'R-Ring'], ['KeyM', 'R-Index'],
+  ['KeyI', 'R-Ring'], ['KeyK', 'R-Middle'], ['KeyM', 'R-Middle'],
+];
+const trialGroup = document.getElementById('trialGroup');
+
 function showTrial() {
-  const [code, finger] = trials[check.index % trials.length];
+  const [code, finger] = check.keys[check.index % check.keys.length];
   checkPrompt.textContent = ' Tap ' + KEYS[code].label + ' with your ' + FINGERS[finger].label +
     ' (' + (check.index + 1) + '/12). Return to home row after each tap.';
 }
@@ -2270,6 +2284,8 @@ function showTrial() {
 function toggleCheck() {
   if (check) {
     check = null;
+    trialGroup.disabled = false;
+    timing.clearActive();
     checkButton.textContent = 'Check finger accuracy';
     checkPrompt.textContent = ' Check stopped.';
     return;
@@ -2278,7 +2294,8 @@ function toggleCheck() {
     checkPrompt.textContent = ' Start camera, align the grid and show both hands, then try again.';
     return;
   }
-  check = { index: 0, matches: 0, unknown: 0, revision: tracker.revision };
+  check = { index: 0, rows: [], revision: tracker.revision, keys: trialGroup.value === 'reach' ? reachTrials : trialGroup.value === 'adjacent' ? adjacentTrials : trials };
+  trialGroup.disabled = true;
   checkButton.textContent = 'Stop check';
   checkResults.textContent = '';
   showTrial();
@@ -2286,7 +2303,7 @@ function toggleCheck() {
 
 function trialPress(ev) {
   const run = check;
-  const [code, requested] = trials[run.index % trials.length];
+  const [code, requested] = run.keys[run.index % run.keys.length];
   if (run.waiting || ev.code !== code) return;
   run.waiting = true;
   const ts = pressTime(ev);
@@ -2302,23 +2319,26 @@ function trialPress(ev) {
     }
     const pred = tracker.predictFingerInWindow(code, target - CAM_WINDOW_MS, target + CAM_WINDOW_MS, target);
     const seen = pred.predictedFinger;
-    if (!seen) run.unknown++;
-    else if (seen === requested) run.matches++;
     run.index++;
     const line = KEYS[code].label + ' requested ' + requested + ' → ' + (seen || 'unverified');
     const offsets = Array.from({ length: 16 }, (_, i) => {
       const t = ts + i * 20;
       return tracker.predictFingerInWindow(code, t - 70, t + 70, t).predictedFinger || null;
     });
-    emitTelemetry('trial', { code, requested, seen: seen || null, delay, offsets, trial: run.index,
+    const row = { code, requested, seen: seen || null, delay, offsets, trial: run.index };
+    run.rows.push(row);
+    emitTelemetry('trial', { ...row,
       reason: pred.reason, diag: tracker.inspectPressWindow(code, ts, target - 70, target + 70) }, line);
-    checkResults.textContent = line + ' · ' + run.matches + ' matched · ' +
-      (run.index - run.matches - run.unknown) + ' mismatched · ' + run.unknown + ' unverified';
+    const { matches, unknown, suggestion } = compareTrials(run.rows);
+    checkResults.textContent = line + ' · ' + matches + ' matched · ' +
+      (run.index - matches - unknown) + ' mismatched · ' + unknown + ' unverified';
     run.waiting = false;
     if (run.index < 12) showTrial();
     else {
       toggleCheck();
-      checkPrompt.textContent = ' Finished. Results assume you used each requested finger.';
+      checkPrompt.textContent = ' Finished. Results assume you used each requested finger.' +
+        (suggestion === null ? ' No consistent delay change found.'
+          : ' Both passes improved. Try ' + suggestion + ' ms camera delay and repeat.');
     }
   }, Math.max(700, delay + 100));
 }
@@ -2368,7 +2388,7 @@ function attachCangjieFrame() {
     if (videoCache.active) videoCache.recordEvent({type:'chinese-character', ...detail});
   });
   const relay = handler => ev => {
-    if (state.mode !== 'ime' || !isChinesePracticeTarget(ev.target)) return;
+    if (state.mode !== 'ime' || (handler === handleKeyDown && !isChinesePracticeTarget(ev.target))) return;
     handler({
       code: ev.code, key: ev.key, keyCode: ev.keyCode, isComposing: ev.isComposing,
       ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey, repeat: ev.repeat,
@@ -2384,7 +2404,11 @@ function handleKeyDown(ev) {
   // Native composition must not score Latin drills. In the dedicated IME
   // textarea, observe physical codes without consuming OS candidate controls.
   if (!isImeCapture && (ev.isComposing || state.imeComposing || ev.keyCode === 229 || ev.key === 'Process')) return;
-  if (state.mode === 'ime' && !isImeCapture) return;
+  if (state.mode === 'ime' && !isImeCapture && !check && !state.calibMode && ev.key !== 'Escape') return;
+  // An embedded input can be focused before Enter, during skip review, or after completion.
+  const chinese = isImeCapture && ev.target !== els.imeInput ? getChineseFingerContext() : null;
+  if (isImeCapture && ev.target !== els.imeInput && !chinese) return;
+  if (isImeCapture && (check || state.calibMode)) return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     state.activeShifts.add(ev.code);
     return;
@@ -2410,6 +2434,10 @@ function handleKeyDown(ev) {
     }
   }
 
+  if (isImeCapture && (ev.code === 'Escape' || ev.code === 'Enter' || /^Digit/.test(ev.code))) {
+    timing.interrupt();
+    return;
+  }
   // Ignore shortcuts or when modal/form control is focused
   if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
   if (!els.ipadModal.hidden) return;
@@ -2480,6 +2508,7 @@ function handleKeyDown(ev) {
   }
 
   if (ev.key === 'Backspace') {
+    timing.interrupt();
     if (isImeCapture) return; // let native OS IME handle Backspace inside textarea
     ev.preventDefault();
     if (state.mode === 'sandbox') {
@@ -2543,7 +2572,7 @@ function handleKeyDown(ev) {
     for (const pending of state.pendingEvals) pending.endTs = Math.min(pending.endTs, boundary);
   }
   state.lastKeyCameraTs = targetTs;
-  const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts);
+  const timingPred = timing.recordKeyDown(ev.code, now, state.activeShifts, chinese);
 
   // Anchor enforcement check
   let anchorLiftedMsg = null;
@@ -2566,7 +2595,7 @@ function handleKeyDown(ev) {
       timingPred,
       anchorLiftedMsg,
       mode: state.mode,
-      chinese: getChineseFingerContext(),
+      chinese,
       promptGeneration: state.promptGeneration,
       resultIdx,
       resultRef,
@@ -2580,10 +2609,18 @@ function handleKeyDown(ev) {
       ...extra,
     };
 
+    if (job.chinese) {
+      try {
+        els.cangjieFrame?.contentWindow?.queueCangjieFinger?.({
+          chinese: job.chinese, code: job.code, seq: job.seq, pressTs: job.t0, usedCamera: job.usedCamera,
+        });
+      } catch { /* the frame may have navigated */ }
+    }
     // Keep keydown order even when an IME commit precedes the camera verdict.
     if (videoCache.active) {
       job.clipRecords = videoCache.recordEvent({
         code: job.code, key: keyInfo.label, expectedFingers: keyInfo.expectedFingers,
+        seq, usedCamera: job.usedCamera, timingKind: timingPred?.kind, boundary: timingPred?.boundary,
         mode: job.mode, chinese: job.chinese, timingStatus: timingPred?.status ?? null,
         iki: timingPred?.iki ?? null, cameraDelayMs: Math.round(targetTs - now),
         predictedFinger: null, status: 'unknown', camStatus: 'unknown',
@@ -2597,7 +2634,7 @@ function handleKeyDown(ev) {
       updateSignalChips(preliminaryCam, timingPred);
       els.signalCamera.textContent = 'Camera: Checking…';
       els.feedbackBanner.dataset.status =
-        anchorLiftedMsg || timingPred?.status === 'violation' || timingPred?.status === 'suspicious'
+        anchorLiftedMsg || timingPred?.status === 'violation'
           ? 'wrong'
           : 'idle';
       els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
@@ -2652,17 +2689,13 @@ function handleKeyDown(ev) {
         state.cursor = state.targetText.length;
       }
       state.currentCharErrored = false;
-      const cameraPred = tracker.isRunning && state.calibrated
-        ? tracker.predictFingerForKey(ev.code)
-        : { status: 'unknown', reason: 'Camera off' };
-      updateSignalChips(cameraPred, timingPred);
+      // No aligned frame exists yet. Keep a key miss separate from camera verdicts.
+      updateSignalChips({ status: 'unknown' }, timingPred);
+      if (tracker.isRunning) els.signalCamera.textContent = 'Camera: Not graded';
       els.feedbackBanner.dataset.status = 'key-error';
       els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
       els.feedbackTitle.textContent = 'Skipped rest of word — aligned to next word';
-      els.feedbackMeta.textContent =
-        cameraPred.status !== 'unknown'
-          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf).`
-          : timingPred?.message || 'Keep typing from the next word.';
+      els.feedbackMeta.textContent = 'Keep typing from the next word.';
       els.feedbackConfidence.textContent = 'Next word';
       flashKey(ev.code, 'flash-err');
     } else {
@@ -2670,17 +2703,14 @@ function handleKeyDown(ev) {
       state.totalTyped += 1;
       state.erroredIndices.add(idx);
       state.currentCharErrored = true;
-      const cameraPred = tracker.isRunning && state.calibrated
-        ? tracker.predictFingerForKey(ev.code)
-        : { status: 'unknown', reason: 'Camera off' };
-      updateSignalChips(cameraPred, timingPred);
+      // No aligned frame exists yet. Keep a key miss separate from camera verdicts.
+      updateSignalChips({ status: 'unknown' }, timingPred);
+      if (tracker.isRunning) els.signalCamera.textContent = 'Camera: Not graded';
       els.feedbackBanner.dataset.status = 'key-error';
       els.feedbackKey.textContent = keyInfo.label === 'Space' ? '␣' : keyInfo.label;
       els.feedbackTitle.textContent = `Wrong key: pressed "${keyInfo.label}", expected "${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()}"`;
-      els.feedbackMeta.textContent =
-        cameraPred.status !== 'unknown'
-          ? `Camera saw ${FINGERS[cameraPred.predictedFinger].label} (${cameraPred.confidence}% conf). Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} to continue.`
-          : timingPred?.message || `Press ${expectedChar === ' ' ? 'Space' : expectedChar.toUpperCase()} (or Space to jump to the next word).`;
+      els.feedbackMeta.textContent = expectedChar === ' ' ? 'Press Space to continue.'
+        : `Press ${expectedChar.toUpperCase()} to continue or Space to skip the word.`;
       els.feedbackConfidence.textContent = 'Key miss';
       flashKey(ev.code, 'flash-err');
     }
@@ -2842,6 +2872,11 @@ function initCameraPanelToggle() {
 function init() {
   initCameraPanelToggle();
   initKeyboardSizing();
+  trialGroup.addEventListener('change', () => {
+    checkPrompt.textContent = '12 guided taps. Use the requested finger, including the alternate fingers.';
+    checkResults.textContent = '';
+    trialGroup.blur();
+  });
   checkButton.addEventListener('click', () => {
     checkButton.blur();
     toggleCheck();
@@ -2858,7 +2893,7 @@ function init() {
     panX: state.settings.panX,
     panY: state.settings.panY,
     swapHands: state.settings.swapHands,
-  });
+  }, true);
 
   recomputeHomographies();
   syncConfirmGridButton();
@@ -2881,7 +2916,7 @@ function init() {
     state.settings.cameraDelayMs = Math.max(0, Math.min(1500, Number(els.cameraDelay.value) || 0));
     els.cameraDelay.value = String(state.settings.cameraDelayMs);
     tracker.resetTracking();
-    state.lastKeyCameraTs = null;
+    clearSyncSamples();
     saveSettings();
     els.cameraDelay.blur();
   });
@@ -2894,12 +2929,11 @@ function init() {
   });
   if (els.autoSyncDelayBtn) {
     els.autoSyncDelayBtn.addEventListener('click', () => {
-      const suggested = getSuggestedDelayMs();
+      const suggested = suggestedDelayMs(state.arrivalDeltas);
       if (suggested === null) return;
       state.settings.cameraDelayMs = suggested;
       els.cameraDelay.value = String(suggested);
       tracker.resetTracking();
-      state.lastKeyCameraTs = null;
       saveSettings();
       emitTelemetry(
         'sync',
@@ -2907,14 +2941,15 @@ function init() {
         `=== AUTO-SYNCED CAMERA DELAY: ${suggested}ms (median of ${state.arrivalDeltas.length} reaches) ===`,
         'good'
       );
+      clearSyncSamples();
       els.autoSyncDelayBtn.blur();
     });
   }
   els.confirmGridBtn.addEventListener('click', () => {
     if (tracker.isRunning && state.H_imgToKey) {
       tracker.resetTracking();
-      state.calibrated = true;
-      syncConfirmGridButton();
+      clearSyncSamples();
+      saveCorners();
     }
     els.confirmGridBtn.blur();
   });
@@ -3139,10 +3174,8 @@ function init() {
   els.resetCornersBtn.addEventListener('click', () => {
     state.corners = DEFAULT_CORNERS.map((p) => ({ ...p }));
     recomputeHomographies();
-    saveCorners();
-    state.calibrated = false;
-    state.hasSavedCalibration = false;
-    syncConfirmGridButton();
+    invalidateGrid();
+    try { localStorage.removeItem(STORAGE_KEY_CALIB); } catch {}
     els.resetCornersBtn.blur();
   });
 
@@ -3280,6 +3313,10 @@ function init() {
     if (ev.target === els.ipadModal) closeModal();
   });
 
+  document.getElementById('heatmapScope').addEventListener('change', (ev) => {
+    renderKeyboardHeatmap();
+    ev.target.blur();
+  });
   // Keyboard Heatmap / Finger Zones toggle & stats buttons
   if (els.kbViewHeatmap) {
     els.kbViewHeatmap.addEventListener('click', () => {
@@ -3311,7 +3348,9 @@ function init() {
   }
   if (els.resetStatsBtn) {
     els.resetStatsBtn.addEventListener('click', () => {
-      resetLifetimeStats();
+      if (window.confirm('Clear saved finger statistics for English AND Chinese? This cannot be undone.')) {
+        resetLifetimeStats();
+      }
       els.resetStatsBtn.blur();
     });
   }

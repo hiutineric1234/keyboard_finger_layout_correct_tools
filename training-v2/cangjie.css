@@ -360,10 +360,14 @@ main{padding:16px 12px}
 }
 
 .result-guide{font-size:12px;line-height:1.7;margin:12px 0 4px}
-.tile-finger{display:block;font-size:12px;line-height:1.6;max-width:190px;text-align:left;white-space:normal;overflow-wrap:anywhere;margin-top:4px}
+.tile-finger{display:block;font-size:12px;line-height:1.4;max-width:86px;text-align:center;white-space:normal;overflow-wrap:anywhere;margin-top:3px}
+.note-key-sequence{font-size:13px;line-height:1.7;white-space:pre-line;overflow-wrap:anywhere;padding:8px 10px;margin:0 0 10px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;color:var(--text)}
+#fingerTotals{font-weight:600;font-variant-numeric:tabular-nums}
+#fingerGuide{margin-top:2px}
 .tile-finger[data-status="correct"]{color:var(--ok)}
 .tile-finger[data-status="wrong"]{color:var(--err)}
-.tile-finger[data-status="unknown"]{color:var(--muted)}
+.tile-finger[data-status="pending"]{color:var(--accent)}
+.tile-finger[data-status="unknown"],.tile-finger[data-status="off"]{color:var(--muted)}
 
 /* ACO Government Article Recommender & Batch ChatGPT Tuning */
 .zh-article-box{margin:14px 0 16px;padding:14px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-input)}
@@ -379,7 +383,7 @@ main{padding:16px 12px}
 .zh-article-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .zh-article-controls select{background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;font-size:13px;max-width:100%}
 #zhGroupFocusSelect{min-width:170px}
-#zhArticleSelect{flex:1;min-width:220px}
+#zhArticleSelect{flex:1;min-width:min(100%,220px)}
 .zh-article-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--text-muted)}
 .zh-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--border-strong);background:var(--bg-card);color:var(--text)}
 .zh-tag.is-weak{border-color:var(--err);background:var(--err-bg);color:var(--err)}

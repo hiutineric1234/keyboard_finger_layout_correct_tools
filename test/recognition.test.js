@@ -182,3 +182,56 @@ test('a midpoint frame is only available to the later key', () => {
   assert.equal(tracker.predictFingerInWindow('KeyF', 0, 33).status, 'unknown');
   assert.equal(tracker.predictFingerInWindow('KeyF', 33, 99).status, 'correct');
 });
+
+test('only unanimous simultaneous leads resolve jitter, even for the wrong finger', () => {
+  const pairs = [[.1,.42],[.15,.47],[.4,.52],[.45,.77],[.45,.77]];
+  for (const swap of [false, true]) {
+    const samples = pairs.map(([d,r],i) => frame(i * 30, {
+      'L-Index':[3.25 + (swap ? r : d),1], 'L-Middle':[3.25 - (swap ? d : r),1],
+    }));
+    const result = evaluateFingerMatch('KeyF', samples);
+    assert.equal(result.status, swap ? 'wrong' : 'correct');
+    assert.equal(result.evidence.medianGap, .12);
+    assert.equal(result.evidence.pairedGap, .32);
+    const ambiguous = [...samples];
+    ambiguous[0] = frame(0, { 'L-Index':[3.35,1], 'L-Middle':[3.12,1] });
+    assert.equal(evaluateFingerMatch('KeyF', ambiguous).status,'unknown');
+  }
+});
+
+test('a new run, a new character, and Space retain raw timing but never train the baseline', () => {
+  const t = new TimingAnalyzer();
+  for (let i=0; i<8; i++) {
+    const p = t.recordKeyDown(i%2 ? 'KeyC' : 'KeyF', i*500, undefined, {runId:'r', index:i});
+    if (i) { assert.equal(p.iki,500); assert.equal(p.boundary,true); }
+  }
+  assert.equal(t.recordKeyDown('KeyR', 4000, undefined, {runId:'s', index:7}).boundary,true);
+  t.recordKeyDown('Space', 4120);
+  t.recordKeyDown('KeyF', 4330);
+  assert.equal(t.isKeyHeld('KeyR'), true);
+  assert.equal(t.bigramStats.size,0);
+  assert.equal(t.getBaselineMs(),null);
+  t.clearActive();
+  assert.equal(t.recordKeyDown('KeyF', 4400).iki, null);
+});
+
+test('rhythm feedback needs repeated pauses, expires, and does not name a finger', () => {
+  const t = new TimingAnalyzer();
+  let ts = 0;
+  function tap(key, gap) {
+    ts += gap;
+    const event = t.recordKeyDown(key, ts);
+    t.recordKeyUp(key, ts + 10);
+    return event;
+  }
+  for (let i=0; i<10; i++) tap(i%2 ? 'KeyA' : 'KeyS',100);
+  assert.equal(tap('KeyD',400).status,'ok');
+  tap('KeyA',100);
+  const repeat = tap('KeyD',360);
+  assert.equal(repeat.kind,'rhythm');
+  assert.doesNotMatch(repeat.message, /finger|wrong/i);
+  assert.equal(t.getSuspiciousDelays()[0].medianIki,380);
+  for(let i=0;i<3;i++) {tap('KeyA',100); tap('KeyD',100);}
+  assert.equal(t.getSuspiciousDelays().length,0);
+  assert.equal(t.getBaselineMs(),100);
+});

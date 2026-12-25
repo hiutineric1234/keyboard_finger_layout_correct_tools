@@ -29,9 +29,10 @@
         <div class="metric-card metric-accent">
           <span class="metric-label">Finger Acc</span>
           <span class="metric-value" id="metricFingerAcc">—</span>
+          <small id="metricCoverage">Camera off</small>
         </div>
         <div class="metric-card">
-          <span class="metric-label">Avg Delay</span>
+          <span class="metric-label">Median gap</span>
           <span class="metric-value" id="metricDelay">—</span>
         </div>
       </div>
@@ -154,9 +155,9 @@
         </div>
         <div class="recognition-controls">
           <label for="cameraDelay">Camera delay (ms)</label>
-          <input id="cameraDelay" type="number" min="0" max="1500" step="20" value="120" aria-describedby="cameraDelayHint" />
+          <input id="cameraDelay" type="number" min="0" max="1500" step="10" value="120" aria-describedby="cameraDelayHint" />
           <button type="button" class="btn btn-ghost btn-sm" id="autoSyncDelayBtn" disabled title="Set Camera delay from your measured fingertip arrival offset">Auto-Sync</button>
-          <span id="cameraDelayHint">Try 0 for a local webcam; increase if phone video trails your presses.</span>
+          <span id="cameraDelayHint">Use 0 for a local webcam. Auto-Sync needs at least five consistent reaches.</span>
         </div>
         <p class="camera-guidance" id="cameraGuidance" data-state="idle" role="status">Start the camera to check setup.</p>
 
@@ -294,14 +295,20 @@
               <button type="button" class="kb-view-btn active" id="kbViewHeatmap" data-kb-view="heatmap">Accuracy Heatmap</button>
               <button type="button" class="kb-view-btn" id="kbViewZones" data-kb-view="zones">Finger Zones</button>
             </div>
+            <select id="heatmapScope" aria-label="Finger statistics language">
+              <option value="auto">Current language</option>
+              <option value="en">English</option>
+              <option value="zh">中文 / IME</option>
+              <option value="all">All languages</option>
+            </select>
             <div class="heat-legend" id="heatLegend">
               <span class="dot-legend"><i class="heat-dot-good"></i>Good ≥85%</span>
-              <span class="dot-legend"><i class="heat-dot-little"></i>Little 60–84%</span>
-              <span class="dot-legend"><i class="heat-dot-bad"></i>Very wrong &lt;60%</span>
+              <span class="dot-legend"><i class="heat-dot-little"></i>Practise 60–84%</span>
+              <span class="dot-legend"><i class="heat-dot-bad"></i>Focus &lt;60%</span>
             </div>
             <div class="kb-stats-actions">
-              <button type="button" class="btn btn-ghost btn-sm" id="exportStatsBtn">Export JSON</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="resetStatsBtn">Reset Stats</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="exportStatsBtn">Export all</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetStatsBtn">Reset all languages</button>
             </div>
           </div>
           <div class="finger-legend" id="fingerLegend"></div>
@@ -316,7 +323,7 @@
           <div class="habits-header">
             <div>
               <h3>Bad-Habit Tracker</h3>
-              <p class="muted">Combined camera detections &amp; keystroke timing anomalies</p>
+              <p class="muted">Camera mismatches and typing rhythm are scored separately</p>
             </div>
             <div class="habits-actions">
               <button type="button" class="btn btn-ghost btn-sm" id="clearHabitsBtn">Clear</button>
@@ -325,10 +332,10 @@
           </div>
           <div class="habits-tabs" id="habitsTabs" role="tablist">
             <button type="button" class="habit-tab active" data-tab="fingers">Wrong Fingers</button>
-            <button type="button" class="habit-tab" data-tab="delays">Slow Delays (Timing)</button>
+            <button type="button" class="habit-tab" data-tab="delays">Rhythm &amp; overlaps</button>
           </div>
           <ul class="habits-list" id="habitsList">
-            <li class="habits-empty">No wrong-finger detections yet. Start typing with the camera or keyboard timing!</li>
+            <li class="habits-empty">No finger mismatches detected in this mode. Practise with the camera on.</li>
           </ul>
         </div>
       </section>
@@ -348,6 +355,11 @@
       </div>
       <div class="console-diagnostics">
         <div class="camera-guidance">
+          <select id="trialGroup" aria-label="Guided camera check keys">
+            <option value="classic">P · Y · C</option>
+            <option value="reach">U · L · P</option>
+            <option value="adjacent">I · K · M</option>
+          </select>
           <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
           <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
           <div id="checkResults"></div>

@@ -225,7 +225,8 @@
         <button type="button" id="jumpBatchTuningBtn">批次給 ChatGPT 微調</button>
       </div>
     </div>
-    <p class="muted result-guide">卡片底色代表用時快慢；下方文字顯示鏡頭指法判斷。未確認的按鍵不算指法正確。</p>
+    <p id="fingerTotals" class="result-guide" hidden></p>
+    <p id="fingerGuide" class="muted result-guide" hidden></p>
     <div id="resultSentence" class="heatmap" aria-label="逐字用時熱度圖"></div>
     <div class="heatmap-legend" id="heatmapLegend">
       <span><i class="dot fast"></i>較快（≤0.8倍均速且零修正）</span>
@@ -241,6 +242,7 @@
         <button type="button" id="closeNoteEditor" style="padding:4px 10px;font-size:12px">收起</button>
       </div>
       <div class="note-code-preview" id="noteCodePreview"></div>
+      <div id="noteKeySequence" class="note-key-sequence" hidden></div>
       <div class="note-editor-row">
         <input id="noteInput" maxlength="60" placeholder="例如：木人一人（木+僉）或易錯提醒">
         <button type="button" class="primary" id="saveNoteBtn">儲存筆記</button>
@@ -284,6 +286,7 @@
       <div id="resultRadicals"></div>
     </details>
 
+    <label class="check" id="includeKeysLabel" hidden><input type="checkbox" id="includeKeys">複製成績時附上逐字按鍵順序（包括字母、空白鍵及選字前的嘗試，不含數字鍵和退格鍵）</label>
     <textarea id="report" readonly aria-label="練習成績，可選取複製"></textarea>
   </section>
 
@@ -315,7 +318,7 @@
       <div class="vocab-sub tabular" id="vocabSubStats"></div>
       <details id="vocabDetails" style="margin:8px 0 0">
         <summary style="font-size:13px">查看我的字庫分級與估算方式</summary>
-        <p class="muted" style="font-size:12px;margin:6px 0">已學會：曾成功輸入且平均 ≤ 4.5 秒、修正率低；熟練（肌肉記憶）：成功 ≥ 2 次、平均 ≤ 2.5 秒且零跳過。</p>
+        <p class="muted" style="font-size:12px;margin:6px 0">平均用時包括跳過的嘗試。曾成功輸入、平均 ≤ 4.5 秒且修正率低可列為已學會。成功 ≥ 2 次、平均 ≤ 2.5 秒且零跳過可列為熟練。</p>
         <div class="vocab-chips" id="vocabCharsGrid"></div>
       </details>
     </div>
@@ -330,7 +333,7 @@
 
     <div class="weak-box" id="weakCharsSection" hidden>
       <div class="weak-head">
-        <h3>近期常卡字（點擊可記筆記）</h3>
+        <h3>常卡字（點擊可記筆記）</h3>
         <button id="drillOverallWeak">一鍵特訓弱字</button>
       </div>
       <div class="weak-chips" id="weakCharsList"></div>
@@ -350,9 +353,10 @@
 
     <div class="weak-box" id="weakKeysSection" hidden>
       <div class="weak-head">
-        <h3>近期慢鍵分析（點擊單鍵即刻專練）</h3>
-        <button id="drillWeakKeys">專練最弱鍵位</button>
+        <h3>建議練習字根</h3>
+        <button id="drillWeakKeys">專練首個字根</button>
       </div>
+      <p class="muted result-guide">按含有該字根的整字用時、跳過及修正比例推算。實際指法請看每輪的鏡頭結果。</p>
       <div class="weak-chips" id="weakKeysList"></div>
     </div>
 
@@ -518,6 +522,7 @@ let storageAvailable = true;
 let currentRunId = null;
 let currentRunRecords = [];
 let editingResultChar = '';
+let editingResultIndex = -1;
 let editingWeakChar = '';
 let lastRoundNewlyUnlocked = [];
 let lastRoundNewDailyMicros = [];
@@ -1188,7 +1193,7 @@ function getTopWeakChars(limit = 8){
   if(entries.length < 3)return [];
   return entries
     .map(([char, s]) => {
-      const avgSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
+      const avgSec = s.seconds / Math.max(1, s.attempts);
       const skipRate = s.skipped / Math.max(1, s.attempts);
       const errRate = s.corrections / Math.max(1, s.attempts);
       const score = skipRate * 18 + errRate * 6 + avgSec;
@@ -1242,8 +1247,8 @@ function estimateVocabulary(data = progressData){
   const stats = data.charStats || {};
   for(const [ch, s] of Object.entries(stats)){
     if(!/^\p{Script=Han}$/u.test(ch) || !s || s.attempts <= 0)continue;
-    const avgSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
-    const errRate = s.completed > 0 ? s.corrections / s.completed : Infinity;
+    const avgSec = s.seconds / Math.max(1, s.attempts);
+    const errRate = s.corrections / Math.max(1, s.attempts);
     let level = 'learning';
     if(s.completed >= 2 && avgSec <= 2.5 && errRate <= 0.25 && s.skipped === 0){
       level = 'fluent';
@@ -1378,37 +1383,10 @@ function renderAchievements(){
 }
 
 function computeWeakKeys(data = progressData, limit = 5){
-  const entries = Object.entries(data.charStats || {});
-  if(entries.length < 3)return [];
-  const agg = new Map();
-  for(const [ch, s] of entries){
-    const code = lookupCangjie(ch, (data.prefs && data.prefs.cjVersion) || 'cj3');
-    if(!code)continue;
-    const avgCharSec = s.completed > 0 ? s.seconds / s.completed : (s.seconds / Math.max(1, s.attempts));
-    for(const k of new Set(code)){
-      const cur = agg.get(k) || {key:k, totalSec:0, charCount:0, errs:0, skips:0};
-      cur.totalSec += avgCharSec;
-      cur.charCount += 1;
-      cur.errs += s.corrections;
-      cur.skips += s.skipped;
-      agg.set(k, cur);
-    }
-  }
-  return [...agg.values()]
-    .map(item => {
-      const avgSec = item.totalSec / Math.max(1, item.charCount);
-      const score = item.skips * 16 + item.errs * 5 + avgSec;
-      return {
-        ...item,
-        radical: KEY_TO_RADICAL[item.key] || '',
-        isRightHand: RIGHT_HAND_KEYS.has(item.key),
-        avgSec,
-        score
-      };
-    })
-    .filter(x => x.errs > 0 || x.skips > 0 || x.avgSec >= 2.2)
-    .sort((a, b) => b.score - a.score || b.charCount - a.charCount)
-    .slice(0, limit);
+  if(Object.keys(data.charStats || {}).length < 3 || !window.ZhRecommender?.rankPracticeKeys)return [];
+  const lookup = ch => lookupCangjie(ch, data.prefs?.cjVersion || 'cj3');
+  return window.ZhRecommender.rankPracticeKeys(data.charStats, lookup, limit)
+    .map(item => ({...item, radical: KEY_TO_RADICAL[item.key] || '', isRightHand: RIGHT_HAND_KEYS.has(item.key)}));
 }
 
 function renderWeakKeys(){
@@ -1430,7 +1408,7 @@ function renderWeakKeys(){
     const kStrong = document.createElement('strong');
     kStrong.textContent = `${item.key.toUpperCase()} ${item.radical}`;
     const meta = document.createElement('span');
-    const detail = [item.isRightHand ? '右手' : '左手', `均 ${item.avgSec.toFixed(1)}s`];
+    const detail = [item.isRightHand ? '右手' : '左手', `${item.attempts} 次`, `均 ${item.avgSec.toFixed(1)}s`];
     if(item.errs > 0)detail.push(`${item.errs}錯`);
     if(item.skips > 0)detail.push(`${item.skips}跳`);
     meta.textContent = detail.join(' · ');
@@ -1468,9 +1446,13 @@ function renderProgress(){
   if(typeof renderBatchTuningPanel === 'function') renderBatchTuningPanel();
   renderHistory();
 
-  $('storageNote').textContent = storageAvailable
-    ? '成績與筆記只儲存在這個瀏覽器。清除瀏覽資料會移除紀錄；可使用上方 JSON 備份。'
-    : '這個瀏覽器暫時無法儲存；成績只在本頁保留，關閉前請複製或匯出備份。';
+  const storageNote = storageAvailable
+    ? '成績與筆記儲存在這個瀏覽器。清除瀏覽資料會移除瀏覽器內的紀錄，請先匯出 JSON 備份。'
+    : '這個瀏覽器暫時無法儲存成績與筆記，關閉前請複製或匯出備份。';
+  const logNote = window.parent !== window
+    ? '在 FingerSense 內練習時，本機伺服器會另行記錄題目、擷取到的按鍵、用時及指法判斷。清除瀏覽資料不會刪除這些紀錄。'
+    : '';
+  $('storageNote').textContent = storageNote + logNote;
 }
 
 function renderHistory(){
@@ -1802,53 +1784,159 @@ function stopBreathing(){
 
 // Same-origin host reads the active target at keydown, before IME commit advances it.
 let fingerRunId = null;
-window.getCangjieFingerContext = () => running ? ({
+window.getCangjieFingerContext = () => running && !skipPaused ? ({
   runId: fingerRunId, prompt: chars.join(''), char: chars[index], index
 }) : null;
 
 let fingerResults = new Map();
+function fingerKey(code) {
+  if(code === 'Space')return '空白鍵';
+  return String(code || '?').replace(/^(Key|Digit)/, '');
+}
+function fingerState(sample) {
+  if(sample.usedCamera === false || (sample.usedCamera == null && sample.reason === 'Camera off'))return 'off';
+  if(['correct','wrong','pending'].includes(sample.camStatus))return sample.camStatus;
+  return 'unknown';
+}
 function fingerSummary(samples = []) {
   const names = {'L-Pinky':'左尾指','L-Ring':'左無名指','L-Middle':'左中指',
     'L-Index':'左食指','L-Thumb':'左拇指','R-Pinky':'右尾指','R-Ring':'右無名指',
     'R-Middle':'右中指','R-Index':'右食指','R-Thumb':'右拇指'};
-  const wrong = samples.filter(p => p.camStatus === 'wrong');
-  const unknown = samples.filter(p => p.camStatus !== 'correct' && p.camStatus !== 'wrong');
+  const groups = {correct:[], wrong:[], unknown:[], pending:[], off:[]};
+  for(const p of samples)groups[fingerState(p)].push(p);
+  const {wrong, unknown, pending, off} = groups;
+  const keyList = entries => [...new Set(entries.map(p => fingerKey(p.code)))].join('、');
+  const counts = {correct:groups.correct.length, wrong:wrong.length, unknown:unknown.length, pending:pending.length, off:off.length};
+  if(!samples.length)return {counts, status:'unknown',label:'',text:'指法未有紀錄'};
+  if(off.length === samples.length)return {counts, status:'off',label:'未開鏡',text:'鏡頭未開，只記錄按鍵。'};
+  const labels = [], notes = [];
   if (wrong.length) {
     const details = [...new Set(wrong.map(p => {
-      const key = p.code === 'Space' ? '空白鍵' : p.code.replace(/^Key/, '');
+      const key = fingerKey(p.code);
       return key + ' 用了' + (names[p.predictedFinger] || '其他手指') +
         '，應用' + (p.expected || []).map(f => names[f] || f).join('或');
     }))];
-    return {status:'wrong', text:'錯指：' + details.join('；') +
-      (unknown.length ? '；另有 ' + unknown.length + ' 次未確認' : '')};
+    labels.push('⚠ ' + keyList(wrong));
+    notes.push('疑似錯指：' + details.join('；'));
   }
-  if (!samples.length) return {status:'unknown',text:'指法未有紀錄'};
-  if (unknown.length) return {status:'unknown',text:'指法未完全確認（' + unknown.length + ' 次）'};
-  return {status:'correct',text:'指法符合（' + samples.length + ' 鍵）'};
+  if(unknown.length){
+    labels.push('? ' + unknown.length);
+    notes.push(unknown.length + ' 次未確認（' + keyList(unknown) + '）');
+  }
+  if(pending.length){
+    labels.push('分析中');
+    notes.push(pending.length + ' 鍵分析中（' + keyList(pending) + '）');
+  }
+  if(off.length){
+    labels.push('未開鏡 ' + off.length);
+    notes.push(off.length + ' 鍵未開鏡（' + keyList(off) + '）');
+  }
+  const status = ['wrong','unknown','pending','off','correct'].find(key => counts[key]);
+  return {counts, status, label:labels.join(' · ') || '✓', text:notes.join('；') || '指法符合（' + samples.length + ' 鍵）'};
+}
+
+// Native IMEs accept alternative codes and may consume several sequences before
+// committing one character. Preserve the physical trace without guessing errors.
+function keyTrace(samples = []) {
+  const keys = samples.map(p => p.code === 'Space' ? '␣' : fingerKey(p.code));
+  const groups = keys.join('').split('␣').filter(Boolean);
+  const extra = groups.length > 1 ? groups.length + ' 組' :
+    (groups.some(g => /^[A-Z]{6,}$/.test(g)) ? '超過五碼' : '');
+  // Press timestamps share the host clock. Show a pause, never infer why
+  // it happened or count thinking time before the first key as a key delay.
+  let longest = 0, pause = '';
+  for(let i = 1; i < samples.length; i++){
+    const start = samples[i-1].pressTs, end = samples[i].pressTs;
+    if(!Number.isFinite(start) || !Number.isFinite(end))continue;
+    if(end - start >= 2000 && end - start > longest){
+      longest = end - start;
+      pause = `${keys[i-1]} → ${keys[i]} 相隔 ${(longest/1000).toFixed(1)} 秒`;
+    }
+  }
+  return {keys:keys.join(' '), extra, pause};
+}
+
+function fingerReport(runRecords, results, includeKeys) {
+  let correct = 0, wrong = 0, unknown = 0, pending = 0, off = 0;
+  const details = [];
+  runRecords.forEach((r, idx) => {
+    const samples = results.get(idx);
+    if(!samples?.length)return;
+    const s = fingerSummary(samples);
+    const trace = keyTrace(samples);
+    correct += s.counts.correct;
+    wrong += s.counts.wrong;
+    unknown += s.counts.unknown;
+    pending += s.counts.pending;
+    off += s.counts.off;
+    const parts = [];
+    if(s.counts.wrong || (includeKeys && (s.counts.unknown || s.counts.pending || (s.counts.off && s.counts.correct))))parts.push(s.text);
+    if(trace.extra)parts.push('按鍵 ' + trace.extra);
+    if(includeKeys)parts.push(trace.keys);
+    if(includeKeys && trace.pause)parts.push(trace.pause);
+    if(parts.length)details.push((idx + 1) + '. ' + r.char + '：' + parts.join('；'));
+  });
+  const cameraKeys = correct + wrong + unknown + pending;
+  let totals = '';
+  if(cameraKeys){
+    const parts = [`符合 ${correct} 鍵`, `疑似錯指 ${wrong} 鍵`, `未確認 ${unknown} 鍵`];
+    if(pending)parts.push(`分析中 ${pending} 鍵`);
+    if(off)parts.push(`未開鏡 ${off} 鍵`);
+    totals = '鏡頭指法：' + parts.join('，');
+  } else if(off)totals = `鏡頭未開，只記錄了 ${off} 次按鍵。`;
+  return {totals, details, cameraKeys};
+}
+
+function renderKeySequence(idx) {
+  const samples = fingerResults.get(idx);
+  show('noteKeySequence', Boolean(samples?.length));
+  if(!samples?.length)return;
+  const trace = keyTrace(samples);
+  $('noteKeySequence').textContent = `第 ${idx+1} 字按鍵（␣ 為空白鍵）　${trace.keys}\n${fingerSummary(samples).text}` +
+    (trace.pause ? '\n' + trace.pause : '') +
+    (trace.extra ? '\n' + trace.extra + '，可能涉及重試或輸入法選字。' : '');
 }
 
 function paintFingerBadge(tile, runId, idx) {
+  const samples = runId === fingerRunId ? fingerResults.get(idx) : null;
+  if(!samples?.length)return;
   let badge = tile.querySelector('.tile-finger');
   if (!badge) {
     badge = document.createElement('span');
     badge.className = 'tile-finger';
     tile.append(badge);
   }
-  const summary = fingerSummary(runId === fingerRunId ? fingerResults.get(idx) : []);
-  badge.textContent = summary.text;
+  const summary = fingerSummary(samples);
+  const trace = keyTrace(samples);
+  badge.textContent = [summary.label, trace.extra].filter(Boolean).join(' · ');
   badge.dataset.status = summary.status;
+  badge.title = summary.text;
+  badge.setAttribute('aria-label', [summary.text, trace.extra].filter(Boolean).join('，'));
 }
 window.recordCangjieFinger = payload => {
-  if (!payload.chinese || payload.chinese.runId !== fingerRunId) return;
+  if (!fingerRunId || payload.chinese?.runId !== fingerRunId) return;
   const idx = payload.chinese.index;
   const samples = fingerResults.get(idx) || [];
-  if (samples.length < 10000) samples.push(payload);
+  const {code, seq, pressTs, camStatus, predictedFinger, expected, usedCamera, reason} = payload;
+  const sample = {code, seq, pressTs, camStatus, predictedFinger, expected, usedCamera, reason};
+  // Keydown reserves a slot. A delayed result replaces it in place, even
+  // after a skip. Cancelled jobs remain unknown and never count as correct.
+  const at = seq == null ? -1 : samples.findIndex(p => p.seq === seq);
+  if (at >= 0) {
+    if(camStatus === 'pending')return;
+    sample.usedCamera ??= samples[at].usedCamera;
+    samples[at] = sample;
+  } else if (samples.length < 10000) samples.push(sample);
   fingerResults.set(idx, samples);
+  if(running || $('results').hidden)return;
   document.querySelectorAll('#resultSentence .tile').forEach(tile => {
     if (tile.dataset.fingerRun === fingerRunId && Number(tile.dataset.fingerIndex) === idx)
       paintFingerBadge(tile, fingerRunId, idx);
   });
+  if(editingResultChar && editingResultIndex === idx)renderKeySequence(idx);
+  updateReportHint();
 };
+window.queueCangjieFinger = payload => window.recordCangjieFinger({...payload, camStatus:'pending'});
 
 function start(){
   resetInputValidation();
@@ -1861,6 +1949,9 @@ function start(){
   stopBreathing();
   currentRunId = null;
   currentRunRecords = [];
+  fingerRunId = null;
+  fingerResults.clear();
+  $('includeKeys').checked = false;
   lastRoundNewlyUnlocked = [];
   lastRoundNewDailyMicros = [];
   lastRoundNewSprintTier = null;
@@ -2077,8 +2168,10 @@ function advance(skipped){
   $('entry').focus();
 }
 
-function openResultNoteEditor(ch){
+function openResultNoteEditor(ch, idx){
   editingResultChar = ch;
+  editingResultIndex = idx;
+  renderKeySequence(idx);
   $('noteCharLabel').textContent = ch;
   $('noteInput').value = progressData.charNotes[ch] || '';
   renderCodePreview('noteCodePreview', ch);
@@ -2103,7 +2196,7 @@ function renderHeatmap(runRecords, avgSec){
     }else{
       cls += 'normal';
     }
-    if(editingResultChar === r.char)cls += ' selected';
+    if(editingResultChar === r.char && editingResultIndex === idx)cls += ' selected';
     tile.className = cls;
     tile.title = progressData.charNotes[r.char]
       ? `筆記：${progressData.charNotes[r.char]}（點擊編輯）`
@@ -2131,10 +2224,10 @@ function renderHeatmap(runRecords, avgSec){
     if(r.corrections > 0){
       const err = document.createElement('span');
       err.className = 'tile-err';
-      err.textContent = r.corrections + '錯';
+      err.textContent = '修正 ' + r.corrections;
       tile.append(err);
     }
-    tile.addEventListener('click', () => openResultNoteEditor(r.char));
+    tile.addEventListener('click', () => openResultNoteEditor(r.char, idx));
     return tile;
   }));
 }
@@ -2152,6 +2245,11 @@ function getRoundWeakChars(runRecords, limit = 8){
   runRecords.filter(r => !r.skipped && r.corrections > 0)
     .sort((a, b) => b.corrections - a.corrections || b.seconds - a.seconds)
     .forEach(r => pushUnique(r.char));
+  // A correct Chinese answer can still need finger practice. Missing camera
+  // evidence and alternative IME spellings are deliberately not penalised.
+  runRecords.forEach((r, idx) => {
+    if(r.fingerRunId === fingerRunId && fingerResults.get(idx)?.some(p => fingerState(p) === 'wrong'))pushUnique(r.char);
+  });
   runRecords.filter(r => !r.skipped)
     .sort((a, b) => b.seconds - a.seconds)
     .forEach(r => pushUnique(r.char));
@@ -2234,8 +2332,15 @@ function finish(now){
 }
 
 function updateReportHint(){
-  $('report').value = reportBase + '\n字碼提示：' + ($('resultHint').checked ? '有使用' : '沒有使用');
+  const {totals, details, cameraKeys} = fingerReport(records, fingerResults, $('includeKeys').checked);
+  $('fingerTotals').textContent = totals;
+  $('fingerGuide').textContent = (cameraKeys ? '✓ 指法符合　⚠ 疑似錯指　? 未確認。點字卡查看按鍵及建議指法。' :
+    '點字卡查看按鍵順序。') + '修正次數只計選定後輸入的錯字。';
+  for(const id of ['fingerTotals','fingerGuide','includeKeysLabel'])show(id, Boolean(totals));
+  const hint = '字碼提示：' + ($('resultHint').checked ? '有使用' : '沒有使用');
+  $('report').value = [reportBase, hint, totals, ...details].filter(Boolean).join('\n');
 }
+$('includeKeys').addEventListener('change', updateReportHint);
 
 function setBackupStatus(text, ok){
   const el = $('backupStatus');
@@ -2292,6 +2397,8 @@ document.querySelectorAll('[data-pref]').forEach(btn => {
 document.querySelectorAll('[data-cj-toggle]').forEach(btn => {
   btn.addEventListener('click', () => {
     progressData.prefs.cjVersion = progressData.prefs.cjVersion === 'cj5' ? 'cj3' : 'cj5';
+    rebuildZhArticleIndex();
+    renderZhArticleSystem();
     saveProgress();
     applyPrefsToUI();
     renderWeakKeys();
@@ -2465,7 +2572,6 @@ $('discard').onclick = () => {
   progressData.rounds = Math.max(0, progressData.rounds - 1);
   if(currentRunRecords.length){
     applyCharStats(currentRunRecords, -1);
-    currentRunRecords = [];
   }
   saveProgress();
   currentRunId = null;
@@ -2673,6 +2779,7 @@ document.addEventListener('keydown', e => {
 
 $('cancel').onclick = () => {
   resetInputValidation();
+  activeArticleId = null;
   running = false;
   preparing = false;
   skipPaused = false;
@@ -2921,14 +3028,28 @@ function renderZhArticleMeta(){
   meta.append(info);
 }
 
+function nextZhArticle(){
+  const prompt = chars.join('');
+  const isCurrent = article => extractHanChars(article.text).join('') === prompt;
+  if(zhFocusGroup === 'all'){
+    const idx = zhRecommendedList.findIndex(isCurrent);
+    if(idx >= 0){
+      const next = zhRecommendedList.slice(idx + 1).find(article => !isCurrent(article));
+      if(next)return next;
+    }
+  }
+  return zhRecommendedList.find(article => !isCurrent(article)) || null;
+}
+
 function renderNextRecommendedPreview(){
   const titleEl = $('nextRecommendedTitle');
   const metaEl = $('nextRecommendedMeta');
   const btn = $('nextRecommendedResultBtn');
   if(!titleEl || !metaEl || !btn)return;
-  const next = zhRecommendedList[0] || null;
+  const next = nextZhArticle();
   if(!next){
     titleEl.textContent = '暫無下一篇推薦文章';
+    metaEl.textContent = '可返回出題選擇其他字組或新增文章。';
     btn.disabled = true;
     return;
   }
@@ -2981,6 +3102,8 @@ function renderZhArticleSystem(selectTop = false){
 
   const sel = $('zhArticleSelect');
   if(sel){
+    $('startZhRecBtn').disabled = !zhRecommendedList.length;
+    $('nextZhRecBtn').disabled = zhRecommendedList.length < 2;
     sel.replaceChildren(...zhRecommendedList.map(a => {
       const opt = document.createElement('option');
       opt.value = a.id;
@@ -3059,7 +3182,7 @@ function wireZhArticleControls(){
   $('nextRecommendedResultBtn').addEventListener('click', () => {
     stopBreathing();
     renderZhArticleSystem(true);
-    startRecommendedZhArticle(zhRecommendedList[0]);
+    startRecommendedZhArticle(nextZhArticle());
   });
   $('jumpBatchTuningBtn').addEventListener('click', () => {
     stopBreathing();

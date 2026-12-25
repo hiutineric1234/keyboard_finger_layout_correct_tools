@@ -223,6 +223,12 @@ export function indexArticles(articles) {
     }));
 }
 
+// A tiny excerpt can have very high density but provide only one or two
+// attempts. Give full credit once the passage offers eight repetitions.
+function repetitionFactor(count) {
+  return Math.min(1, count / 8);
+}
+
 /**
  * Rank and annotate articles for either a single `focusChar` (e.g. 'c'),
  * weighted two-factor `targetKeys` (error + low-sample), or default order.
@@ -243,7 +249,7 @@ export function recommendArticles(indexedArticles, targetKeys = [], { focusChar 
         const pct = +(dens * 100).toFixed(1);
         return {
           ...article,
-          matchScore: dens,
+          matchScore: Math.sqrt(dens) * repetitionFactor(count),
           matchedKeys: [{ char: cleanFocus, count, pct, reason: 'focus' }],
           summary: `${cleanFocus.toUpperCase()}: ${count}x (${pct}%)`,
         };
@@ -264,20 +270,21 @@ export function recommendArticles(indexedArticles, targetKeys = [], { focusChar 
         for (const wk of alphaWeak) {
           const count = article.stats.counts[wk.char] || 0;
           const dens = article.stats.density[wk.char] || 0;
-          const weight = Number(wk.score) || 1;
-          const baseline = Math.max(0.006, ENGLISH_BASELINE_FREQ[wk.char] || 0.02);
+          const weight = Math.max(0, Number(wk.score ?? 1) || 0);
+          if (!count || !weight) continue;
+          // Blend natural and uniform letter frequencies. Rare letters retain
+          // a boost without overwhelming several repeatedly missed keys.
+          const baseline = (ENGLISH_BASELINE_FREQ[wk.char] + 1 / 26) / 2;
           const lift = Math.min(6, dens / baseline);
-          const contribution = weight * lift;
+          const contribution = weight * Math.sqrt(lift) * repetitionFactor(count);
           matchScore += contribution;
-          if (count > 0) {
-            matchedKeys.push({
-              char: wk.char,
-              count,
-              pct: +(dens * 100).toFixed(1),
-              reason: wk.reason || 'error',
-              contribution,
-            });
-          }
+          matchedKeys.push({
+            char: wk.char,
+            count,
+            pct: +(dens * 100).toFixed(1),
+            reason: wk.reason || 'error',
+            contribution,
+          });
         }
         matchedKeys.sort((a, b) => b.contribution - a.contribution || b.count - a.count);
         const top = matchedKeys.slice(0, 3);

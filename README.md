@@ -3,7 +3,7 @@
 A zero-build, browser-based typing trainer that helps break wrong-finger typing habits by fusing **two independent signals**:
 
 1. **Webcam Hand Tracking (MediaPipe `HandLandmarker`)** — Tracks all 10 fingertips directly over your physical keyboard, mapped via a 2D homography calibration grid.
-2. **Keystroke Timing & Overlap Analysis** — `keydown`/`keyup` checks (overlap warnings, `ShiftLeft`/`ShiftRight` opposite-hand rule, adaptive median inter-key delay baseline, slow finger-hop prediction, and single-anchor hold drills). Overlap alone does not prove which finger was used.
+2. **Keystroke Timing & Overlap Analysis** — `keydown`/`keyup` checks (overlap warnings, `ShiftLeft`/`ShiftRight` opposite-hand rule, adaptive same-hand rhythm feedback and single-anchor hold drills). Overlap alone does not prove which finger was used.
 
 ---
 
@@ -23,7 +23,7 @@ For the combined camera + Cangjie trainer, open **http://localhost:8765/?mode=im
 
 The complete existing trainer is included in `training-v2/`: per-character timing, Windows IME final-character validation, skip, CJ3/CJ5 offline lookup, personal notes, history, rankings, completion effects, and JSON backup/import. Its same-origin entry field relays physical keydown/keyup events to the parent camera/timing analyzer. Events use the parent's clock; note fields, prompt editing, disabled entry fields, and other modes are excluded. Candidate previews do not advance V2: only the final matching Chinese character does. Camera verdicts do not change V2 correctness, speed, XP, or rankings.
 
-**Two separate measurements:** V2 shows Chinese characters per minute and selected-character corrections. The parent shows **Keys / min**, physical finger accuracy, and the heatmap. IME **Key Acc** is deliberately **—** because a physical keystroke does not establish Chinese text correctness. Space and digit candidate-selection keys count as physical presses too. Unverified camera samples do not become correct/wrong finger records. The **自由中文輸入** disclosure offers a free text field without V2 answer checking.
+**Two separate measurements:** V2 shows Chinese characters per minute and selected-character corrections. The parent shows **Keys / min**, physical finger accuracy, and the heatmap. IME **Key Acc** is deliberately **—** because a physical keystroke does not establish Chinese text correctness. Space is tracked. Number-row candidate keys and Backspace are excluded. Warm-up input before the timer starts and typing during skip review are excluded from the embedded drill. Unverified camera samples do not become correct/wrong finger records. The **自由中文輸入** disclosure offers a free text field without V2 answer checking.
 
 The header link or **http://localhost:8765/training-v2/index.html** opens standalone V2 without parent camera analysis. Use the HTTP server for combined mode; `file://` pages may not allow same-origin iframe event access. The physical capture does not alter Windows IME settings or determine whether Windows accepted a code through tolerant input.
 
@@ -45,10 +45,14 @@ Start the camera and use **2-Click Fit** on Q and P if the grid is far off. Lift
 
 - The physical key is read immediately from `KeyboardEvent.code`. The camera estimates the finger; it does not read letters or words from video.
 - **Finger feedback wait** defaults to **300 ms** (adjustable 150–2000 ms). A local memory cache keeps up to four seconds / 300 tracking snapshots. After the wait, each press is scored using snapshots around its original timestamp, not where your fingers rest later. This tracking buffer stores coordinates only. The separate video cache records locally when you start it.
-- **Camera delay** defaults to **120 ms** and shifts the expected video timestamp to match a delayed phone/webcam feed. Start near 0 ms for a local webcam, or click **Auto-Sync** after 5+ presses to set it from your measured fingertip arrival offset. Waiting longer and aligning video delay are separate controls.
+- **Camera delay** defaults to **120 ms** and shifts the expected video timestamp to match a delayed phone/webcam feed. Start near 0 ms for a local webcam, or click **Auto-Sync** after at least five consistent reaches. Only a visible approach and release within the same press window qualify. Stationary fingers, home-row presses, Space and noisy timing clusters are excluded. Waiting longer and aligning video delay are separate controls.
 - Each verdict needs at least two independent frames where the leading fingertip is within 0.75 key widths and leads the next candidate by at least 0.10. On Space, either thumb counts. These are heuristic thresholds alongside weighted median distance and agreement. Unclear matches stay **unverified** and do not reduce finger accuracy or add wrong-finger habits. When available, `evidence.clearVotes` and `evidence.frames` show how many frames supported the match and how many were evaluated.
 - Neighboring keystrokes split their frame windows at the midpoint, so a later reach cannot win an earlier press. At very high typing speeds or low frame rates, some presses will remain unverified.
-- Old poses are not reused after detection drops. A view/grid change clears the tracking cache. Show both hands initially to establish left/right identity; a briefly obscured hand can retain its identity by wrist position.
+- Old poses are not reused after detection drops. Saved grid confirmation is tied to the selected camera and view. When upgrading from older saves, check the overlay and confirm **Grid aligned** once. A cancelled corner fit leaves the previous grid intact. A view/grid change clears the tracking cache. Show both hands initially to establish left/right identity; a briefly obscured hand can retain its identity by wrist position.
+
+For closely spaced fingertips, the detector compares distances from the same frame. Resolving a borderline gap requires at least four clear unanimous frames with visible competitors and a majority of leads of at least 0.20 key widths. The same evidence rules apply to expected and alternate fingers. A confidence score reflects the evidence for that press, not measured recognition accuracy.
+
+**Finger Acc** uses camera decisions only. The count underneath shows identified presses out of camera attempts. Wrong Shift, a lifted anchor or a pause can trigger advice without changing finger accuracy. **Median gap** reports the median of recent different-finger transitions. The rhythm panel uses a separate same-hand baseline, a median absolute deviation threshold and at least two pauses in the last three occurrences of a key pair. Spaces, changes of Chinese character, selection keys and interruptions break the sequence.
 
 ### When the camera setup needs changing
 
@@ -79,14 +83,15 @@ Click **`Auto-Fit Hands (ASDF JKL;)`**, rest your fingers on the home row (`F` &
 - Persistent per-key and per-finger accuracy tracking stored in `localStorage` **and** synced to `user-stats.json` (gitignored) via `GET/POST/DELETE /api/stats`.
 - Toggle **`Accuracy Heatmap`** vs **`Finger Zones`** directly above the on-screen keyboard:
   - **Green (`Good`):** `≥ 85%` verified correct finger
-  - **Yellow (`Little mistake`):** `60–84%`
-  - **Red (`Very wrong`):** `< 60%`
+  - **Yellow (Practise)** `60–84%`
+  - **Red (Focus)** `< 60%`
 - Hover or click any keycap to inspect exact counts, the most common wrong finger used, and jump straight to **`Train "<Key>" Articles`**.
-- **Unverified / low-confidence frames never pollute accuracy stats.**
+- The keyboard follows the current language by default. Choose **English**, **中文 / IME** or **All languages** to change the display. Space uses a shared thumb score. Older saves may lack the per-language breakdown of alternate fingers.
+- Export and reset cover all languages. On sync, each key and language keeps the larger saved sample, with a timestamp tie-breaker. This avoids double-counting a backup loaded twice. Separate histories can overlap, so the result is a conservative estimate.
 
 ### 2. Open-Source Article Library & Weak-Key Recommender
 - Includes **30 curated Public Domain (Project Gutenberg) & CC0 English passages** in [data/articles.json](data/articles.json), with strong coverage across tricky keys (`C`, `P`, `B`, `Q`, `Z`, `Y`, `V`, `K`, `X`, `J`, `W`, `G`, `M`, `N`).
-- **`Auto: My Weak Keys`** ranks articles using weighted character frequency density (`Σ score × density(char)`). For example, if you frequently hit **`C`** with the wrong finger, C-dense articles automatically move to the top.
+- **Auto: My Weak Keys** uses English camera decisions. Repeated mistakes and keys with few samples have separate 75% and 25% budgets. Recent practice influences the ranking alongside lifetime counts. Passages receive more credit when target keys occur repeatedly, up to eight opportunities per key. Reranking runs between passages, keeping the active selection stable.
 - Filter manually by any single key (**`Focus: A`–`Z`**), fetch random summaries via **`+ Wikipedia`** (CC BY-SA 4.0), or paste any custom article via **`+ Paste`**.
 
 ### 3. Chinese / IME Mode & `"Improve Training V2 Project"` Integration
@@ -128,19 +133,28 @@ In the Camera & Calibration panel, click **`Start 3m Cache`** (adjustable `1 / 2
 | [fingersense-bridge.js](fingersense-bridge.js) | `window.FingerSenseBridge` & iframe `postMessage` SDK for `"Improve Training V2 Project"`. |
 | [data/articles.json](data/articles.json) | 30 curated Public Domain (Project Gutenberg) & CC0 English practice passages. |
 | [hand-tracker.js](hand-tracker.js) | MediaPipe loader (GPU→CPU fallback), oriented canvas, unique video-frame processing, hand identity tracking, and bounded 4-second tracking cache. |
+| [camera-sync.js](camera-sync.js) | Reach timing, robust delay estimates and two-pass guided checks. |
 | [camera-diagnostics.js](camera-diagnostics.js) | Pure setup hints from hand visibility, calibration, tracking rate, and frame age. |
 | [homography.js](homography.js) | Pure 2D planar homography solver, square-keycap builder, pixel-space transforms, and home-row auto-fitter. |
 | [keyboard-map.js](keyboard-map.js) | 10-finger metadata, physical ANSI QWERTY coordinates, calibration anchors, practice modes, and pure `evaluateFingerMatch`. |
-| [timing-analyzer.js](timing-analyzer.js) | Pure `TimingAnalyzer` class (overlap warnings, Shift rule, adaptive median IKI baseline, slow-hop alerts) and `fusePredictions`. |
+| [timing-analyzer.js](timing-analyzer.js) | Pure `TimingAnalyzer` class (overlap warnings, Shift rule, adaptive median IKI baseline, repeated pause feedback) and `fusePredictions`. |
 | [server.mjs](server.mjs) | Zero-dependency HTTP server on port `8765` with CORS-enabled `/api/stats`, `/api/log`, and `/api/log/clear`. |
 
 ---
 
 ## Check finger accuracy
 
-Start the camera and check the grid with both hands visible. Click **Check finger accuracy** and follow the finger named for each tap, even when it differs from the usual assignment. Return to home row between taps. The two passes repeat six combinations on P, Y and C. Press Escape to stop. Restart if you used a different finger by accident.
+Start the camera and check the grid with both hands visible. Click **Check finger accuracy** and follow the finger named for each tap, even when it differs from the usual assignment. Return to home row between taps. Choose **P / Y / C**, **U / L / P** or **I / K / M** in **Console**. Each pass repeats six key and finger combinations. Use English input for this check, including when opening it from Chinese mode. Press Escape to stop. Restart if you used a different finger by accident.
 
 Run `node check-session.mjs` to summarize practice coverage and the latest check in the local log. The check assumes you followed the prompts. It compares 0–300 ms in 20 ms steps on the first six taps and suggests a delay only if it improves the repeat too. Confirm any suggestion with another run. Guided taps stay out of practice scores.
+
+For a read-only comparison across local logs, pass each file as a separate argument.
+
+```bash
+node check-session.mjs session-log.jsonl "path/to/other/session-log.jsonl"
+```
+
+The report skips duplicate timestamped rows, counts unreadable records and groups unlabelled history separately. It replays inter-key intervals only. Older logs lack key releases and full fingertip trajectories, so they cannot verify actual finger identity or reproduce every timing warning. Clip events overlap the session log and should not be added to its totals.
 
 ## Verification
 
@@ -164,17 +178,9 @@ Pure ES modules (`homography.js`, `keyboard-map.js`, `timing-analyzer.js`) have 
 
 ---
 
-## Measured Setup Baseline & Vision Handoff Notes
+## Measuring a setup
 
-From real iPad (Iriun) testing logged in `session-log.jsonl` (gitignored):
-- **Typing speed:** `~70 WPM` (median IKI `172 ms`, fastest bursts `61 ms`).
-- **Tracking health:** `30–31` real tracking fps at `640×360` inference canvas (`3–5` valid frames per keypress window at `Zoom 1.5×`, both hands visible).
-- **Measured alignment & latency:** Median fingertip distance `0.12` keycap widths; median peak arrival offset **`+128 ms`** (range `-49 ms` to `+646 ms` depending on reach/speed).
-- **Main remaining vision opportunities (for Astra 6.3 / next pass):**
-  1. **Velocity / dip-peak weighting:** Prefer the fingertip moving toward the pressed key rather than a resting neighbor.
-  2. **Per-key parallax offset learning:** Compensate systematic camera-angle bias on outer rows (`1–0`, `Z–/`).
-  3. **Web Worker / OffscreenCanvas inference:** Move MediaPipe `detectForVideo` off the main UI thread.
-  4. **Adaptive windowing:** Dynamically narrow/widen `CAM_WINDOW_MS` using live `fps` and measured `bestArrival` spread.
+Use the console and the guided checks to compare tracking rate, alignment, unverified presses and delay with the current device. Camera position and lighting can change the results across sessions.
 
 ---
 
@@ -196,3 +202,7 @@ Finger accuracy checks and the detailed last-key prediction now appear inside Co
 Use **Hide Camera Panel** to collapse camera controls and preview while continuing tracking, video caching and key logging. The exercise expands to the available width. **Show Camera Panel** restores calibration controls. The collapsed preference is saved in this browser.
 
 Chinese result cards now show camera finger status per character. Wrong-finger text names the physical key, observed finger and expected finger. Unverified presses and absent camera data remain explicitly unconfirmed. Late camera results update the matching card using the round ID and character index. Card background colors continue to represent typing time. Finger summaries are available for new embedded rounds in the current page session; older result records do not include them.
+
+Click a character to inspect its physical key order, camera estimates, and gaps of at least two seconds. Extra key groups are observations because the native IME may consume multiple attempts or alternative codes. Copied reports include a summary and suspected mismatches. Full captured sequences require opting in for the current round. Camera-off, pending and unverified presses are shown separately.
+
+The weak-character drill prioritises skips and corrected commits, then suspected finger mismatches and slow characters. Chinese article suggestions use per-attempt history and exclude the last completed passage when another matching passage is available.

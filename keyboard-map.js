@@ -404,14 +404,36 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   // Either thumb is valid on Space; a tie between those two is harmless.
   const second = ranked.find((r) => r !== closest &&
     !(isCorrect && key.expectedFingers.includes(r.fingerId)));
-  const margin = second ? second.distance - closest.distance : 0.8;
+  const medianGap = second ? second.distance - closest.distance : 0.8;
   const votes = frames.filter(f => f.winner === closest.fingerId ||
     (isCorrect && key.expectedFingers.includes(f.winner)));
   const support = votes.reduce((sum, f) => sum + f.weight, 0) / totalWeight;
   // A heavily weighted frame can win even when its only neighbour disagrees.
   // Require two clear, nearby wins for either verdict, including substitutions.
   const clearVotes = votes.filter(f => f.nearest <= Math.min(maxDistance, 0.75) && f.lead >= 0.1);
-  const evidence = { frames: frames.length, clearVotes: clearVotes.length };
+  // Independent medians can come from different poses. On a close call,
+  // compare simultaneous distances only when the same finger wins clearly in
+  // every frame, with a visible competitor and enough independent observations.
+  // Do not reward a missing rival or use the expected fingering to break ties.
+  let margin = medianGap;
+  let pairedGap = null;
+  if (code !== 'Space' && frames.length >= 4 && clearVotes.length === frames.length &&
+      frames.every(f => Number.isFinite(f.lead))) {
+    let weight = 0;
+    const ordered = [...frames].sort((a,b) => a.lead - b.lead);
+    pairedGap = ordered.find(f => (weight += f.weight) >= totalWeight / 2).lead;
+    // Keep the usual gate for a small lead. A majority of strong, concurrent
+    // leads can resolve jitter between 0.10 and 0.20 key widths.
+    if (medianGap >= 0.1 && medianGap < 0.2 && pairedGap >= 0.2 &&
+        frames.filter(f => f.lead >= 0.2).length > frames.length / 2) margin = pairedGap;
+  }
+  const evidence = {
+    frames: frames.length, clearVotes: clearVotes.length,
+    support: +support.toFixed(3), margin: +margin.toFixed(3),
+    medianGap: second ? +medianGap.toFixed(3) : null,
+    pairedGap: pairedGap === null ? null : +pairedGap.toFixed(3),
+    runnerUp: second?.fingerId ?? null,
+  };
   const proximityScore = Math.max(0, Math.min(1, 1 - closest.distance / maxDistance));
   const marginScore = Math.max(0, Math.min(1, margin / 0.8));
   const confidence = Math.round(
@@ -421,7 +443,9 @@ export function evaluateFingerMatch(code, fingertipSamples, options = {}) {
   if (clearVotes.length < 2 || closest.observations < 2 || margin < 0.2 || support < 0.6 || closest.coverage < 0.6 || confidence < 55) {
     return {
       status: 'unknown',
-      reason: 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',
+      reason: second && margin < 0.2
+        ? `Close call between ${FINGERS[closest.fingerId]?.label} and ${FINGERS[second.fingerId]?.label} — check grid alignment`
+        : 'Finger match is unclear — show both full hands, improve lighting, or check grid alignment',
       evidence,
       confidence,
     };

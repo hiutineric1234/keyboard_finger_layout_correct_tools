@@ -116,6 +116,47 @@ test('recommendChineseArticles boosts weak/focus chars and applies anti-stuck co
   assert.equal(rTuned[0].id, 'a3');
 });
 
+test('per-attempt averages and practice-key ranking account for skips and exposure', () => {
+  const stats = {
+    '甲': {attempts:100,completed:100,skipped:0,seconds:200,corrections:4},
+    '乙': {attempts:5,completed:4,skipped:1,seconds:15,corrections:1},
+    '丙': {attempts:1,completed:1,skipped:0,seconds:8,corrections:0}
+  };
+  const codes = ch => ({甲:'aa',乙:'c',丙:'a'})[ch];
+  const perf = recommender.computeGroupPerformance(stats,codes);
+  assert.equal(perf.byId.phil.avgSec,2.1);
+  assert.equal(perf.byId.phil.weakChars.find(x=>x.char==='乙').avgSec,3);
+  const keys = recommender.rankPracticeKeys(stats,codes);
+  assert.equal(keys[0].key,'c','one skip and one correction in five attempts outweigh four corrections in 100');
+  assert.equal(keys[1].attempts,101,'a repeated code counts the same character only once');
+  assert.equal(keys[1].avgSec,208/101);
+  assert.match(recommender.buildChatGptBatchPrompt({charStats:stats},codes),/C\(5次\/3.0s/);
+});
+
+test('focused passages contain the requested code group and respect down-weighted characters',()=>{
+  const codes = ch => ({甲:'a',乙:'b',丙:'o'})[ch];
+  const articles = recommender.indexChineseArticles(Array.from('甲乙丙',ch=>({id:ch,text:ch.repeat(10)})),codes);
+  const ranking = recommender.recommendChineseArticles(articles,{},codes,{focusGroup:'phil',aiTuning:{avoidChars:['甲']}});
+  assert.equal(ranking.map(a=>a.id).join(''),'乙甲');
+  assert.equal(recommender.recommendChineseArticles(articles,{},codes,{focusGroup:'complex'}).length,0);
+});
+
+test('next article skips the finished prompt and advances through all-articles mode',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+  const code=html.slice(html.indexOf('function nextZhArticle('),html.indexOf('function renderNextRecommendedPreview('));
+  const ctx={chars:['甲'],extractHanChars:text=>[...text].filter(ch=>ch!=='。'),zhFocusGroup:'auto',
+    zhRecommendedList:[{text:'甲。'},{text:'乙'},{text:'丙'}]};
+  const next=vm.runInNewContext(code+';nextZhArticle',ctx);
+  assert.equal(next().text,'乙');
+  ctx.zhFocusGroup='all';
+  ctx.chars=['乙'];
+  assert.equal(next().text,'丙');
+  ctx.chars=['丙'];
+  assert.equal(next().text,'甲。');
+  ctx.zhRecommendedList=[{text:'丙'}];
+  assert.equal(next(),null);
+});
+
 test('buildChatGptBatchPrompt and parseChatGptTuningJson handle full round-trip safely', () => {
   const prompt = recommender.buildChatGptBatchPrompt({
     history: [

@@ -142,6 +142,44 @@
     return Number.isFinite(num) && num > 0 ? clamp(num, 0.2, 3.0) : 1.0;
   }
 
+  // charStats.seconds includes every attempt, even a skipped one. This is
+  // time per attempted character, not time per successful IME commit.
+  function attemptSeconds(s) {
+    return Math.max(0, Number(s.seconds) || 0) / Math.max(1, Number(s.attempts) || 0);
+  }
+
+  // Historic data only identifies characters. Associate each distinct radical
+  // with those characters once, without claiming to have observed a mistyped key.
+  function rankPracticeKeys(charStats, lookupCodeFn, limit = 5) {
+    if(typeof lookupCodeFn !== 'function')return [];
+    const agg = new Map();
+    for (const [ch, s] of Object.entries(charStats || {})) {
+      if (!s || !(s.attempts > 0)) continue;
+      const code = lookupCodeFn(ch);
+      if (!code) continue;
+      const attempts = Number(s.attempts);
+      for (const key of new Set(code)) {
+        const item = agg.get(key) || {key, attempts:0, seconds:0, errs:0, skips:0};
+        item.attempts += attempts;
+        item.seconds += attemptSeconds(s) * attempts;
+        item.errs += Number(s.corrections) || 0;
+        item.skips += Number(s.skipped) || 0;
+        agg.set(key, item);
+      }
+    }
+    return [...agg.values()]
+      .map(item => {
+        const avgSec = item.seconds / item.attempts;
+        // Use rates instead of raw totals so common radicals don't dominate.
+        // Four neutral attempts soften the impact of a single unusual result.
+        const score = (item.seconds + item.skips * 16 + item.errs * 5 + 4 * 2.2) / (item.attempts + 4);
+        return {...item, avgSec, score};
+      })
+      .filter(item => item.errs > 0 || item.skips > 0 || item.avgSec >= 2.2)
+      .sort((a,b) => b.score - a.score || b.attempts - a.attempts)
+      .slice(0, limit);
+  }
+
   /**
    * Compute per-group error severity (75%) + sample-size deficit (25%), scaled
    * by optional ChatGPT fine-tuning groupWeights multipliers.
@@ -173,7 +211,7 @@
       const skipped = Math.max(0, Number(s.skipped) || 0);
       const corrections = Math.max(0, Number(s.corrections) || 0);
       const seconds = Math.max(0, Number(s.seconds) || 0);
-      const avgSec = completed > 0 ? seconds / completed : seconds / Math.max(1, attempts);
+      const avgSec = attemptSeconds(s);
       const charWeakScore = (skipped / Math.max(1, attempts)) * 18 + (corrections / Math.max(1, attempts)) * 6 + avgSec;
 
       totalAttempts += attempts;
@@ -193,7 +231,7 @@
     const groups = ZH_WORD_GROUPS.map((g) => {
       const b = agg[g.id];
       const distinctChars = b.chars.length;
-      const avgSec = b.completed > 0 ? b.seconds / b.completed : b.attempts > 0 ? b.seconds / b.attempts : 0;
+      const avgSec = attemptSeconds(b);
       const skipRate = b.attempts > 0 ? b.skipped / b.attempts : 0;
       const errRate = b.attempts > 0 ? b.corrections / b.attempts : 0;
       const slowFactor = b.attempts > 0 ? clamp((avgSec - 1.8) / 3.5, 0, 1) : 0;
@@ -272,7 +310,7 @@
     const statsObj = charStats && typeof charStats === 'object' ? charStats : {};
     for (const [ch, s] of Object.entries(statsObj)) {
       if (!/^\p{Script=Han}$/u.test(ch) || !s || !(s.attempts > 0)) continue;
-      const avgSec = s.completed > 0 ? s.seconds / s.completed : s.seconds / Math.max(1, s.attempts);
+      const avgSec = attemptSeconds(s);
       const skipRate = (s.skipped || 0) / Math.max(1, s.attempts);
       const errRate = (s.corrections || 0) / Math.max(1, s.attempts);
       if (s.skipped > 0 || s.corrections > 0 || avgSec >= 2.4) {
@@ -321,19 +359,24 @@
     if (focusGroup && GROUP_BY_ID[focusGroup]) {
       const targetMeta = GROUP_BY_ID[focusGroup];
       return indexedArticles
+        .filter(article => article.groupCounts[focusGroup] > 0)
         .map((article) => {
           const dens = article.groupDensity[focusGroup] || 0;
           const cnt = article.groupCounts[focusGroup] || 0;
           let weakBonus = 0;
           const matchedWeakChars = [];
           for (const [ch, c] of Object.entries(article.charCounts || {})) {
+            if (avoidSet.has(ch)) {
+              weakBonus -= 5 * c / article.hanCount;
+              continue;
+            }
             const w = weakCharMap.get(ch) || 0;
             if (w > 0 || focusSet.has(ch)) {
               weakBonus += (w + (focusSet.has(ch) ? 1.2 : 0)) * (c / article.hanCount);
               matchedWeakChars.push(ch);
             }
           }
-          let score = dens * 10 + weakBonus * 2;
+          let score = Math.max(0.01, dens * 10 + weakBonus * 2);
           if (preferredCats.has(article.category)) score *= 1.15;
           score = applyCooldown(score, article.id, article);
           const pct = +(dens * 100).toFixed(1);
@@ -449,7 +492,7 @@
     const weakChars = Object.entries(progressData?.charStats || {})
       .filter(([ch, s]) => /^\p{Script=Han}$/u.test(ch) && s && s.attempts > 0)
       .map(([ch, s]) => {
-        const avgSec = s.completed > 0 ? s.seconds / s.completed : s.seconds / Math.max(1, s.attempts);
+        const avgSec = attemptSeconds(s);
         const code = typeof lookupCodeFn === 'function' ? lookupCodeFn(ch) : '';
         const score = (s.skipped / Math.max(1, s.attempts)) * 18 + (s.corrections / Math.max(1, s.attempts)) * 6 + avgSec;
         return { ch, code, attempts: s.attempts, avgSec, errs: s.corrections, skips: s.skipped, score };
@@ -462,35 +505,18 @@
       ? weakChars.map((w) => `${w.ch}(${w.code || '?'}:${w.avgSec.toFixed(1)}s/${w.errs}錯/${w.skips}跳)`).join('、')
       : '暫無明顯弱字';
 
-    const keyAgg = new Map();
-    for (const [ch, s] of Object.entries(progressData?.charStats || {})) {
-      const code = typeof lookupCodeFn === 'function' ? lookupCodeFn(ch) : '';
-      if (!code || !s || !(s.attempts > 0)) continue;
-      const avgSec = s.completed > 0 ? s.seconds / s.completed : s.seconds / Math.max(1, s.attempts);
-      for (const k of new Set(code)) {
-        const cur = keyAgg.get(k) || { k, secs: 0, n: 0, errs: 0, skips: 0 };
-        cur.secs += avgSec;
-        cur.n += 1;
-        cur.errs += s.corrections || 0;
-        cur.skips += s.skipped || 0;
-        keyAgg.set(k, cur);
-      }
-    }
-    const slowKeys = [...keyAgg.values()]
-      .map((x) => ({ k: x.k.toUpperCase(), avg: x.secs / x.n, errs: x.errs, skips: x.skips, score: x.skips * 16 + x.errs * 5 + x.secs / x.n }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 8);
+    const slowKeys = rankPracticeKeys(progressData?.charStats, lookupCodeFn, 8);
     const slowKeyLine = slowKeys.length
-      ? slowKeys.map((x) => `${x.k}(${x.avg.toFixed(1)}s/${x.errs}錯/${x.skips}跳)`).join('、')
+      ? slowKeys.map((x) => `${x.key.toUpperCase()}(${x.attempts}次/${x.avgSec.toFixed(1)}s/${x.errs}錯/${x.skips}跳)`).join('、')
       : '暫無';
 
     return [
       '請分析以下香港政府 ACO / CA 倉頡逐字練習批次數據，並只回傳一段可直接貼回系統的 JSON 微調設定（不要重複出練習句，亦不要反覆鎖定同一兩個字，避免重複卡死）。',
       `【批次摘要】輪數：${batch.length}｜完成字數：${totalChars}｜平均速度：${avgCpm} 字/分｜總修正：${totalErrs}｜總跳過：${totalSkips}`,
-      '【8 個字組表現】',
+      '【累積 8 個字組表現】平均用時包括跳過的嘗試',
       ...groupLines,
       `【Top 弱字】${weakCharLines}`,
-      `【最慢倉頡鍵】${slowKeyLine}`,
+      `【建議練習字根】按含該字根的整字用時及修正推算，並非實測指法。${slowKeyLine}`,
       '【可用文章類別】交通運輸、行政通告、房屋民生、公共衛生、環保水務、市民服務、教育康文、經濟法規',
       '請用以下 JSON 格式回覆（groupWeights 範圍 0.2 至 3.0；focusChars 為建議優先字；avoidChars 為暫時減權重避免卡住的過練字）：',
       '```json',
@@ -608,6 +634,7 @@
     classifyHanCharGroups,
     analyzeChineseArticle,
     indexChineseArticles,
+    rankPracticeKeys,
     computeGroupPerformance,
     recommendChineseArticles,
     buildChatGptBatchPrompt,

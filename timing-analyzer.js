@@ -1,9 +1,4 @@
-/**
- * Pure keystroke timing analyzer (same-finger overlap proof, Shift-hand rule,
- * adaptive inter-key delay / flight-time finger-hop prediction) plus sensor
- * fusion helper combining Webcam Hand Tracking + Timing Analysis.
- */
-
+// Physical key rhythm and modifier feedback. Only the camera estimates finger identity.
 import { FINGERS, KEYS } from './keyboard-map.js';
 
 const MAX_IKI_SAMPLES = 60;
@@ -27,6 +22,7 @@ export class TimingAnalyzer {
     this.lastDown = null; // { code, ts, keyInfo }
     this.lastUp = null; // { code, ts }
     this.diffFingerIkis = [];
+    this.sameHandIkis = [];
     this.bigramStats = new Map();
   }
 
@@ -35,11 +31,21 @@ export class TimingAnalyzer {
     this.lastDown = null;
     this.lastUp = null;
     this.diffFingerIkis = [];
+    this.sameHandIkis = [];
     this.bigramStats.clear();
   }
 
   clearActive() {
     this.activeDown.clear();
+    this.interrupt();
+  }
+
+  interrupt() {
+    this.lastDown = null;
+    this.lastUp = null;
+    // An anchor key is intentionally held across words. Retain held keys,
+    // while excluding presses from the prior sequence from overlap warnings.
+    for (const held of this.activeDown.values()) held.interrupted = true;
   }
 
   isKeyHeld(code) {
@@ -50,11 +56,11 @@ export class TimingAnalyzer {
     if (this.diffFingerIkis.length < MIN_BASELINE_SAMPLES) return null;
     const med = median(this.diffFingerIkis);
     if (med === null) return null;
-    return Math.round(Math.max(60, Math.min(450, med)));
+    return Math.round(med);
   }
 
   recordKeyUp(code, ts = performance.now()) {
-    this.activeDown.delete(code);
+    if (!this.activeDown.delete(code)) return;
     this.lastUp = { code, ts };
   }
 
@@ -65,10 +71,16 @@ export class TimingAnalyzer {
    * @param {number} ts - Monotonic timestamp in ms
    * @param {Set<string>} [activeShifts] - Currently held Shift codes ('ShiftLeft' / 'ShiftRight')
    */
-  recordKeyDown(code, ts = performance.now(), activeShifts = new Set()) {
+  recordKeyDown(code, ts = performance.now(), activeShifts = new Set(), chinese = null) {
     const keyInfo = KEYS[code];
     if (!keyInfo) return null;
 
+    const prev = this.lastDown;
+    const boundary = Boolean(prev && (
+      code === 'Space' || prev.code === 'Space' ||
+      prev.runId !== chinese?.runId || prev.index !== chinese?.index
+    ));
+    if (boundary) this.interrupt();
     let status = 'ok';
     let kind = null;
     let message = null;
@@ -80,7 +92,7 @@ export class TimingAnalyzer {
     if (keyInfo.expectedFingers.length === 1 && code !== 'Space') {
       const targetFinger = keyInfo.expectedFingers[0];
       for (const [heldCode, heldEntry] of this.activeDown.entries()) {
-        if (heldCode === code) continue;
+        if (heldEntry.interrupted || heldCode === code) continue;
         const otherKey = heldEntry.keyInfo;
         if (
           otherKey &&
@@ -109,13 +121,12 @@ export class TimingAnalyzer {
       }
     }
 
-    // 3. Inter-key delay & flight-time prediction (adaptive heuristic)
-    const prev = this.lastDown;
+    // Preserve the raw gap in the log even when excluded from rhythm training.
     const prevKey = prev?.keyInfo || null;
     const iki = prev ? Math.round(ts - prev.ts) : null;
 
     let flightMs = null;
-    if (prev) {
+    if (prev && !boundary) {
       if (this.lastUp && this.lastUp.code === prev.code) {
         flightMs = Math.round(ts - this.lastUp.ts);
       } else if (this.activeDown.has(prev.code)) {
@@ -135,72 +146,42 @@ export class TimingAnalyzer {
       prevKey.hand !== 'Either' &&
       prevKey.hand === keyInfo.hand;
 
-    // Update personal baseline using different-finger transitions
-    if (
-      isDifferentKey &&
-      !sameFinger &&
-      iki !== null &&
-      iki >= MIN_VALID_IKI &&
-      iki <= MAX_BASELINE_IKI
-    ) {
-      this.diffFingerIkis.push(iki);
-      if (this.diffFingerIkis.length > MAX_IKI_SAMPLES) {
-        this.diffFingerIkis.shift();
-      }
-    }
-
-    const baselineMs = this.getBaselineMs();
-    const hasBaseline = baselineMs !== null;
-    const baseline = baselineMs ?? 165;
+    // Learn from earlier transitions only. A single hesitation, a candidate
+    // selection or an unusually fast roll says nothing about finger identity.
+    const eligible = isDifferentKey && !boundary && iki >= MIN_VALID_IKI && iki <= MAX_TRANSITION_IKI;
+    const history = sameHandDiffFinger ? this.sameHandIkis : this.diffFingerIkis;
+    const baseline = history.length >= MIN_BASELINE_SAMPLES ? Math.round(median(history)) : null;
     let ratio = null;
-
-    if (status === 'ok' && isDifferentKey && iki !== null && iki <= MAX_TRANSITION_IKI) {
-      // Suspected finger-hop: slow same-hand different-finger reach with no overlap
-      if (
-        sameHandDiffFinger &&
-        (flightMs === null || flightMs > 0) &&
-        hasBaseline &&
-        iki > Math.max(baseline * 1.65, baseline + 95)
-      ) {
-        ratio = +(iki / baseline).toFixed(1);
-        status = 'suspicious';
-        kind = 'slow-hop';
-        message = `Slow reach ${prevKey.label} → ${keyInfo.label} (${iki}ms vs ${baseline}ms avg, no overlap) — possible finger-hopping`;
-      } else if (sameFinger && iki < Math.min(85, baseline * 0.72)) {
-        ratio = +(iki / baseline).toFixed(1);
-        status = 'suspicious';
-        kind = 'fast-same-finger';
-        message = `Very fast same-finger ${prevKey.label} → ${keyInfo.label} (${iki}ms) — likely using two fingers`;
-      }
-    }
-
-    // Track bigram stats
-    if (isDifferentKey && iki !== null && iki >= 0 && iki <= MAX_TRANSITION_IKI) {
-      const pairKey = `${prevKey.code}->${code}`;
+    if (eligible) {
+      const pairKey = prev.code + '->' + code;
       let stat = this.bigramStats.get(pairKey);
       if (!stat) {
-        stat = {
-          prevCode: prevKey.code,
-          currCode: code,
-          count: 0,
-          totalIki: 0,
-          maxIki: 0,
-          sameHandDiffFinger,
-          suspectedHops: 0,
-          overlaps: 0,
-        };
+        stat = { prevCode: prev.code, currCode: code, samples: [] };
         this.bigramStats.set(pairKey, stat);
       }
-      stat.count += 1;
-      stat.totalIki += iki;
-      if (iki > stat.maxIki) stat.maxIki = iki;
-      if (kind === 'slow-hop' || kind === 'fast-same-finger') stat.suspectedHops += 1;
-      if (kind === 'overlap') stat.overlaps += 1;
+      const mad = baseline && median(history.map(value => Math.abs(value - baseline)));
+      const slow = Boolean(sameHandDiffFinger && baseline && status === 'ok' &&
+        (flightMs === null || flightMs > 0) &&
+        iki > baseline + Math.max(95, baseline * 0.65, 3 * mad));
+      stat.samples.push({ iki, slow, overlap: kind === 'overlap', baseline });
+      if (stat.samples.length > 12) stat.samples.shift();
+      if (slow && stat.samples.slice(-3).filter(s => s.slow).length >= 2) {
+        ratio = +(iki / baseline).toFixed(1);
+        status = 'suspicious';
+        kind = 'rhythm';
+        message = `Repeated pause on ${prevKey.label} → ${keyInfo.label} (${iki}ms, usual same-hand interval ${baseline}ms).`;
+      }
+      if (!sameFinger && iki <= MAX_BASELINE_IKI) {
+        for (const list of sameHandDiffFinger ? [this.diffFingerIkis, this.sameHandIkis] : [this.diffFingerIkis]) {
+          list.push(iki);
+          if (list.length > MAX_IKI_SAMPLES) list.shift();
+        }
+      }
     }
 
     // Update active state
     this.activeDown.set(code, { downTs: ts, keyInfo });
-    this.lastDown = { code, ts, keyInfo };
+    this.lastDown = { code, ts, keyInfo, runId: chinese?.runId, index: chinese?.index };
 
     return {
       status,
@@ -208,7 +189,8 @@ export class TimingAnalyzer {
       iki,
       flightMs,
       baseline,
-      hasBaseline,
+      hasBaseline: baseline !== null,
+      boundary,
       ratio,
       message,
       otherCode,
@@ -217,28 +199,17 @@ export class TimingAnalyzer {
   }
 
   getSuspiciousDelays(limit = 6) {
-    const baseline = this.getBaselineMs() ?? 165;
     const rows = [];
-
-    for (const stat of this.bigramStats.values()) {
-      const avgIki = Math.round(stat.totalIki / Math.max(1, stat.count));
-      if (avgIki > baseline * 1.35 || stat.suspectedHops > 0 || stat.overlaps > 0) {
-        rows.push({
-          ...stat,
-          avgIki,
-          baseline,
-          ratio: +(avgIki / baseline).toFixed(1),
-        });
-      }
+    for (const { prevCode, currCode, samples } of this.bigramStats.values()) {
+      const recent = samples.slice(-3);
+      const pauses = recent.filter(s => s.slow).length;
+      const overlaps = recent.filter(s => s.overlap).length;
+      if (!overlaps && pauses < 2) continue;
+      const baseline = recent.at(-1).baseline;
+      const medianIki = Math.round(median(recent.map(s => s.iki)));
+      rows.push({ prevCode, currCode, pauses, overlaps, medianIki, baseline, count: recent.length });
     }
-
-    rows.sort((a, b) => {
-      const aFlag = a.overlaps > 0 ? 2 : a.suspectedHops > 0 ? 1 : 0;
-      const bFlag = b.overlaps > 0 ? 2 : b.suspectedHops > 0 ? 1 : 0;
-      if (bFlag !== aFlag) return bFlag - aFlag;
-      return b.ratio - a.ratio;
-    });
-
+    rows.sort((a, b) => b.overlaps - a.overlaps || b.pauses - a.pauses || b.medianIki - a.medianIki);
     return rows.slice(0, limit);
   }
 }
@@ -252,7 +223,7 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
     : 'expected finger';
   const camStatus = cameraPred?.status || 'unknown';
   const timStatus = timingPred?.status || 'ok';
-  const ikiText = timingPred?.iki !== null && timingPred?.iki !== undefined ? `${timingPred.iki}ms` : null;
+  const ikiText = !timingPred?.boundary && timingPred?.iki != null ? `${timingPred.iki}ms` : null;
 
   if (camStatus === 'wrong') {
     const detectedLabel = FINGERS[cameraPred.predictedFinger]?.label || cameraPred.predictedFinger;
@@ -282,7 +253,7 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
         source: 'timing',
         headline: timingPred.kind === 'shift' ? 'Wrong Shift hand detected' : 'Overlap violation detected',
         detail: timingPred.message,
-        badge: 'Timing proof',
+        badge: 'Shift rule',
       };
     }
     if (timStatus === 'suspicious') {
@@ -310,7 +281,7 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
       source: 'timing',
       headline: timingPred.kind === 'shift' ? 'Wrong Shift hand detected' : 'Same-finger overlap proof!',
       detail: timingPred.message,
-      badge: 'Timing proof',
+      badge: 'Shift rule',
     };
   }
 
@@ -318,13 +289,8 @@ export function fusePredictions(cameraPred, timingPred, keyInfo) {
     return {
       status: 'suspicious',
       source: 'timing',
-      headline:
-        timingPred.kind === 'fast-same-finger'
-          ? 'Possible two-finger substitution'
-          : timingPred.kind === 'overlap'
-            ? 'Key overlap — check finger use'
-            : 'Possible finger-hopping (slow reach)',
-      detail: `${timingPred.message}. Expected ${expectedLabels}.`,
+      headline: timingPred.kind === 'overlap' ? 'Key overlap' : 'Repeated pause',
+      detail: `${timingPred.message} Expected ${expectedLabels}.`,
       badge: timingPred.kind === 'overlap' ? 'Overlap warning' : 'Delay alert',
     };
   }
