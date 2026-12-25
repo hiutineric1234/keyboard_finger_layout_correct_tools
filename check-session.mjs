@@ -3,8 +3,19 @@ import { readFileSync } from 'node:fs';
 const rows = readFileSync(process.argv[2] || 'session-log.jsonl', 'utf8')
   .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
 const practice = rows.filter(row => row.kind === 'eval');
-const scored = practice.filter(row => row.predictedFinger);
-console.log('Practice presses with camera predictions', scored.length, '/', practice.length);
+// Older logs only indicate the camera state in the verdict reason.
+const attempts = practice.filter(row => row.usedCamera ?? (row.reason !== 'Camera off'));
+const scored = attempts.filter(row => row.predictedFinger);
+const coverage = attempts.length ? (100 * scored.length / attempts.length).toFixed(1) + '%' : 'no camera samples';
+console.log('Camera predictions', scored.length, '/', attempts.length, '(' + coverage + ')');
+console.log('Camera off', practice.length - attempts.length, '· Unverified', attempts.length - scored.length);
+const reasons = new Map();
+for (const row of attempts) {
+  if (row.predictedFinger) continue;
+  const reason = row.reason || 'Unspecified';
+  reasons.set(reason, (reasons.get(reason) || 0) + 1);
+}
+for (const [reason, count] of reasons) console.log(' ', count, reason);
 const flags = new Map();
 for (const row of scored.filter(row => row.camStatus === 'wrong')) {
   const label = row.code + ' via ' + row.predictedFinger;

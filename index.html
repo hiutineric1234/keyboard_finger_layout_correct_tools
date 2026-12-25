@@ -348,8 +348,15 @@
       </div>
       <div class="console-diagnostics">
         <div class="camera-guidance">
-          <button class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
-          <span id="checkPrompt" role="status">12 guided taps on P, Y and C. Follow the finger shown each time.</span>
+          <div class="check-controls">
+            <label for="checkKeys">Keys</label>
+            <select id="checkKeys">
+              <option value="pyc">P · Y · C</option>
+              <option value="ikm">I · K · M</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="checkFingers">Check finger accuracy</button>
+          </div>
+          <div id="checkPrompt" role="status">Use the finger shown for each of 12 taps, even when it differs from your usual finger.</div>
           <div id="checkResults"></div>
           <div class="muted" id="coverage">Camera coverage will appear here during practice.</div>
         </div>

@@ -136,6 +136,57 @@ test('embedded V2 entry relays each physical key once on the parent clock and ex
   assert.equal(app.state.totalTyped, 0);
 });
 
+test('IME guided checks take parent-page taps and leave Chinese and form input alone', () => {
+  const app = controller('ime');
+  app.tracker.lastHands = [{}, {}];
+  const picker = app.nodes.get('checkKeys');
+  picker.value = 'ikm';
+  app.toggleCheck();
+  assert.equal(picker.disabled, true);
+  for (const target of [app.nodes.get('imeInput'), { tagName: 'INPUT' }, { isContentEditable: true }]) {
+    app.handleKeyDown({ code: 'KeyI', key: 'i', target, preventDefault: assert.fail });
+  }
+  assert.equal(app.timers.length, 0);
+  const sequence = [
+    ['KeyI', 'R-Middle'], ['KeyK', 'R-Ring'], ['KeyM', 'R-Index'],
+    ['KeyI', 'R-Ring'], ['KeyK', 'R-Middle'], ['KeyM', 'R-Middle'],
+  ];
+  for (const [code, finger] of [...sequence, ...sequence]) {
+    const { kx, ky } = keyboard.KEYS[code];
+    app.tracker.buffer = [1100, 1133].map(ts => ({
+      ts, hands: [{ tips: { [finger]: { kx, ky } } }],
+    }));
+    app.press(code);
+    app.timers.shift().fn();
+  }
+  assert.match(app.checkResults.textContent, /12 matched/);
+  assert.equal(picker.disabled, false);
+  assert.equal(app.state.totalTyped, 0);
+  assert.equal(app.state.pendingEvals.length, 0);
+  app.toggleCheck();
+  app.press('Escape');
+  assert.equal(picker.disabled, false);
+  app.press('KeyI');
+  assert.equal(app.timers.length, 0);
+  assert.equal(app.state.totalTyped, 0);
+});
+
+test('IME keyboard calibration accepts Space, anchor keys and Escape on the parent page', () => {
+  const app = controller('ime');
+  app.state.calibMode = 'home-row';
+  app.press('Space');
+  assert.match(app.nodes.get('calibBannerText').textContent, /No hands detected/);
+  app.press('Escape');
+  assert.equal(app.state.calibMode, null);
+  app.state.calibMode = 'tap';
+  app.tracker.getCalibrationFingertip = () => ({ x: 0.2, y: 0.3 });
+  app.press('KeyQ');
+  assert.equal(app.state.calibStep, 1);
+  app.press('Escape');
+  assert.equal(app.state.calibMode, null);
+  assert.equal(app.state.totalTyped, 0);
+});
+
 test('key input is immediate but finger scoring waits 300ms and reads cached frames', () => {
   const app = controller();
   app.press('KeyF');

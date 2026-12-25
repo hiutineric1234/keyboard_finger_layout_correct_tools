@@ -138,9 +138,9 @@ In the Camera & Calibration panel, click **`Start 3m Cache`** (adjustable `1 / 2
 
 ## Check finger accuracy
 
-Start the camera and check the grid with both hands visible. Click **Check finger accuracy** and follow the finger named for each tap, even when it differs from the usual assignment. Return to home row between taps. The two passes repeat six combinations on P, Y and C. Press Escape to stop. Restart if you used a different finger by accident.
+Start the camera and check the grid with both hands visible. Open **Console** and choose **P · Y · C** or **I · K · M**. Click **Check finger accuracy** and follow the finger named for each tap, even when it differs from the usual assignment. Return to home row between taps. The two passes repeat six combinations. In Chinese / IME mode, keep focus on the parent page during the check. Press Escape to stop. Restart if you used a different finger by accident.
 
-Run `node check-session.mjs` to summarize practice coverage and the latest check in the local log. The check assumes you followed the prompts. It compares 0–300 ms in 20 ms steps on the first six taps and suggests a delay only if it improves the repeat too. Confirm any suggestion with another run. Guided taps stay out of practice scores.
+Run `node check-session.mjs` to summarize the local log. Coverage measures how often the camera returned a prediction. The report separates camera-off presses and lists reasons for unverified attempts. The guided check assumes you followed the prompts. It compares 0–300 ms in 20 ms steps on the first six taps and suggests a delay only if it improves the repeat too. Confirm any suggestion with another run. Guided taps stay out of practice scores.
 
 ## Verification
 

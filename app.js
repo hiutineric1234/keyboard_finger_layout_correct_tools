@@ -586,6 +586,7 @@ function isPointInPolygon(pt, poly) {
 }
 
 function startCalibrationWizard(mode) {
+  if (check) toggleCheck();
   if (sizePreview) clearSizePreview();
   state.calibMode = mode;
   state.calibStep = 0;
@@ -1043,6 +1044,7 @@ function commitEvaluation(job, camPred) {
     mode: job.mode,
     chinese: job.chinese,
     code: job.code,
+    usedCamera: job.usedCamera,
     expected: job.keyInfo.expectedFingers,
     fusedStatus: fused.status,
     camStatus: camPred.status,
@@ -1982,6 +1984,7 @@ function setLettersOnly(enabled) {
 
 // Practice mode & prompt rendering
 function setMode(modeId, customPrompt = null) {
+  if (check) toggleCheck();
   state.mode = modeId;
   for (const btn of els.modePills.querySelectorAll('.mode-pill')) {
     btn.classList.toggle('active', btn.dataset.mode === modeId);
@@ -2252,17 +2255,25 @@ function checkShiftHand(keyInfo) {
   return null;
 }
 
-const trials = [
-  ['KeyP', 'R-Pinky'], ['KeyY', 'L-Index'], ['KeyC', 'L-Middle'],
-  ['KeyP', 'R-Ring'], ['KeyY', 'R-Index'], ['KeyC', 'L-Index'],
-];
+// Each key is tested with its assigned finger and a plausible alternative.
+const trialSets = {
+  pyc: [
+    ['KeyP', 'R-Pinky'], ['KeyY', 'L-Index'], ['KeyC', 'L-Middle'],
+    ['KeyP', 'R-Ring'], ['KeyY', 'R-Index'], ['KeyC', 'L-Index'],
+  ],
+  ikm: [
+    ['KeyI', 'R-Middle'], ['KeyK', 'R-Ring'], ['KeyM', 'R-Index'],
+    ['KeyI', 'R-Ring'], ['KeyK', 'R-Middle'], ['KeyM', 'R-Middle'],
+  ],
+};
+const checkKeys = document.getElementById('checkKeys');
 const checkButton = document.getElementById('checkFingers');
 const checkPrompt = document.getElementById('checkPrompt');
 const checkResults = document.getElementById('checkResults');
 let check = null;
 
 function showTrial() {
-  const [code, finger] = trials[check.index % trials.length];
+  const [code, finger] = check.trials[check.index % check.trials.length];
   checkPrompt.textContent = ' Tap ' + KEYS[code].label + ' with your ' + FINGERS[finger].label +
     ' (' + (check.index + 1) + '/12). Return to home row after each tap.';
 }
@@ -2270,6 +2281,7 @@ function showTrial() {
 function toggleCheck() {
   if (check) {
     check = null;
+    checkKeys.disabled = false;
     checkButton.textContent = 'Check finger accuracy';
     checkPrompt.textContent = ' Check stopped.';
     return;
@@ -2278,7 +2290,9 @@ function toggleCheck() {
     checkPrompt.textContent = ' Start camera, align the grid and show both hands, then try again.';
     return;
   }
-  check = { index: 0, matches: 0, unknown: 0, revision: tracker.revision };
+  const trials = trialSets[checkKeys.value] ?? trialSets.pyc;
+  check = { trials, index: 0, matches: 0, unknown: 0, revision: tracker.revision };
+  checkKeys.disabled = true;
   checkButton.textContent = 'Stop check';
   checkResults.textContent = '';
   showTrial();
@@ -2286,7 +2300,7 @@ function toggleCheck() {
 
 function trialPress(ev) {
   const run = check;
-  const [code, requested] = trials[run.index % trials.length];
+  const [code, requested] = run.trials[run.index % run.trials.length];
   if (run.waiting || ev.code !== code) return;
   run.waiting = true;
   const ts = pressTime(ev);
@@ -2381,10 +2395,15 @@ function attachCangjieFrame() {
 
 function handleKeyDown(ev) {
   const isImeCapture = state.mode === 'ime' && isChinesePracticeTarget(ev.target);
+  // Guided controls blur their buttons so the parent page receives the taps.
+  // Never interpret typing in the Chinese editor or form fields as a trial.
+  const guiding = Boolean(check || state.calibMode);
+  if (guiding && (isImeCapture || ev.target?.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(ev.target?.tagName))) return;
   // Native composition must not score Latin drills. In the dedicated IME
   // textarea, observe physical codes without consuming OS candidate controls.
   if (!isImeCapture && (ev.isComposing || state.imeComposing || ev.keyCode === 229 || ev.key === 'Process')) return;
-  if (state.mode === 'ime' && !isImeCapture) return;
+  if (state.mode === 'ime' && !isImeCapture && !guiding) return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     state.activeShifts.add(ev.code);
     return;
@@ -2479,6 +2498,7 @@ function handleKeyDown(ev) {
     return;
   }
 
+  if (state.calibMode) return;
   if (ev.key === 'Backspace') {
     if (isImeCapture) return; // let native OS IME handle Backspace inside textarea
     ev.preventDefault();
@@ -2516,7 +2536,6 @@ function handleKeyDown(ev) {
   ) {
     return;
   }
-  if (state.calibMode) return;
   if (state.mode !== 'sandbox' && state.mode !== 'ime' && state.cursor >= state.targetText.length) return;
 
   // In Anchor Drill mode, ignore the anchor key itself so holding it doesn't count as a typo
@@ -3213,6 +3232,7 @@ function init() {
   if (els.toggleConsoleBtn && els.debugConsolePanel) {
     els.toggleConsoleBtn.addEventListener('click', () => {
       els.debugConsolePanel.hidden = !els.debugConsolePanel.hidden;
+      if (els.debugConsolePanel.hidden && check) toggleCheck();
       els.toggleConsoleBtn.setAttribute('aria-expanded', String(!els.debugConsolePanel.hidden));
       if (!els.debugConsolePanel.hidden) els.debugConsolePanel.scrollIntoView({behavior:'smooth', block:'start'});
       els.toggleConsoleBtn.blur();

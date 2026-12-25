@@ -263,7 +263,8 @@ code {
   min-width: 200px;
 }
 
-.camera-select-group select {
+.camera-select-group select,
+.check-controls select {
   flex: 1;
   background: var(--bg-input);
   color: var(--text);
@@ -1663,6 +1664,8 @@ body.embed-mode .app-shell {
 
 .console-diagnostics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .console-diagnostics .camera-guidance{margin:0}
+.check-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.check-controls select { width: auto; flex: none; }
 .console-diagnostics .feedback-banner{margin:0}
 @media(max-width:800px){.console-diagnostics{grid-template-columns:1fr}}
 
